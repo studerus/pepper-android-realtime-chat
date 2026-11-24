@@ -54,6 +54,8 @@ depth_subscriber = None
 running = True
 lock = threading.Lock()
 awareness_paused = False
+awareness_lock = threading.RLock()
+awareness_timer = None
 
 # Camera settings
 # RGB: Camera 0 (Top), ColorSpace 13 (BGR), FPS 15
@@ -263,14 +265,35 @@ def set_camera_resolution(new_resolution):
 
 
 def pause_awareness():
+    global awareness_timer
+    with awareness_lock:
+        if awareness is None:
+            # Some Pepper heads have no ALBasicAwareness service. Enrollment still
+            # requires stable, measured head angles across distinct camera frames.
+            return True
+        if not _pause_awareness():
+            return False
+        if awareness_timer:
+            awareness_timer.cancel()
+        # Release even if the enrollment server or tablet disappears mid-shot.
+        def expire():
+            with awareness_lock:
+                if awareness_timer is timer:
+                    resume_awareness()
+        timer = threading.Timer(18, expire)
+        timer.daemon = True
+        awareness_timer = timer
+        timer.start()
+        return True
+
+
+def _pause_awareness():
     """Pause ALBasicAwareness to stop head movements during registration."""
     global awareness_paused
     
-    if awareness is None:
-        print("[Daemon] Awareness not available, cannot pause")
-        return False
-    
     try:
+        if awareness_paused or not awareness.isEnabled() or awareness.isAwarenessPaused():
+            return True  # Never resume a pause owned by another activity.
         awareness.pauseAwareness()
         awareness_paused = True
         print("[Daemon] Awareness paused - head movements stopped")
@@ -281,14 +304,22 @@ def pause_awareness():
 
 
 def resume_awareness():
+    global awareness_timer
+    with awareness_lock:
+        if not _resume_awareness():
+            return False
+        if awareness_timer:
+            awareness_timer.cancel()
+            awareness_timer = None
+        return True
+
+
+def _resume_awareness():
     """Resume ALBasicAwareness after registration."""
     global awareness_paused
     
-    if awareness is None:
-        return False
-    
     if not awareness_paused:
-        return True  # Already running
+        return True  # Nothing owned by this daemon, including sensor-only mode.
     
     try:
         awareness.resumeAwareness()
@@ -392,6 +423,8 @@ def get_synchronized_frame_internal():
         # No need for threads if we only fetch one image
         rgb = get_rgb_frame(raw_data=True)
         head = get_head_angles()
+        if head and rgb:
+            head["image_timestamp"] = rgb["timestamp"]
         
         capture_time = (time.time() - start) * 1000  # ms
         
@@ -537,14 +570,14 @@ class CameraHandler(BaseHTTPRequestHandler):
         elif self.path == '/pause_awareness':
             # Pause head movements for registration
             if pause_awareness():
-                self.send_json({"status": "paused"})
+                self.send_json({"status": "sensor_only" if awareness is None else "paused"})
             else:
                 self.send_json({"error": "Failed to pause awareness"}, 500)
         
         elif self.path == '/resume_awareness':
             # Resume head movements after registration
             if resume_awareness():
-                self.send_json({"status": "resumed"})
+                self.send_json({"status": "sensor_only" if awareness is None else "resumed"})
             else:
                 self.send_json({"error": "Failed to resume awareness"}, 500)
             

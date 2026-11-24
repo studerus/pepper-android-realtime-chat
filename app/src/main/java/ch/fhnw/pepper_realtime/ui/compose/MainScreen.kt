@@ -281,7 +281,14 @@ fun MainScreen(
                     settingsState = perceptionSettingsState,
                     onClose = { viewModel.hideDashboard() },
                     onRefreshFaces = { viewModel.refreshFaceList() },
-                    onRegisterFace = { name -> viewModel.registerFace(name) },
+                    quietMic = {
+                        val restore = viewModel.userWantsMicOn.value
+                        if (restore) onMicToggle()
+                        val release: () -> Unit = {
+                            if (restore && !viewModel.userWantsMicOn.value) onMicToggle()
+                        }
+                        release
+                    },
                     onDeleteFace = { name -> viewModel.deleteFace(name) },
                     onUpdateSettings = { settings -> viewModel.updatePerceptionSettings(settings) },
                     onRefreshSettings = { viewModel.refreshPerceptionSettings() }

@@ -14,6 +14,7 @@ import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.transport.verification.PromiscuousVerifier
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -54,6 +55,25 @@ class LocalFaceRecognitionService @Inject constructor(
     
     private val baseUrl: String
         get() = "http://$pepperHeadIp:$PORT"
+
+    suspend fun enrollmentRequest(action: String, id: String, vararg params: Pair<String, String>): JSONObject =
+        withContext(ioDispatcher) {
+            if (action == "start" && !isServerAvailable() && !ensureServerRunning()) {
+                throw EnrollmentFailure("offline")
+            }
+            val url = baseUrl.toHttpUrl().newBuilder().addPathSegment("enrollment").addPathSegment(action)
+                .addQueryParameter("id", id)
+            params.forEach { (key, value) -> url.addQueryParameter(key, value) }
+            val request = Request.Builder().url(url.build()).post("".toRequestBody()).build()
+            httpClientManager.executeQuickApiRequest(request).use { response ->
+                if (response.code == 404) throw EnrollmentFailure("update")
+                val result = JSONObject(response.body?.string() ?: "{}")
+                if (!response.isSuccessful) throw EnrollmentFailure(result.optString("error", "server"))
+                result
+            }
+        }
+
+    class EnrollmentFailure(val reason: String) : Exception(reason)
 
     /**
      * Recognition result from the face recognition server

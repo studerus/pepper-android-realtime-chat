@@ -12,6 +12,7 @@ import pickle
 import cv2
 import glob
 import re
+import tempfile
 
 # Add custom packages path
 sys.path.insert(0, '/home/nao/python_packages')
@@ -39,8 +40,15 @@ def load_database():
 def save_database(db):
     """Save the face database to disk."""
     ensure_database_dir()
-    with open(DATABASE_PATH, 'wb') as f:
-        pickle.dump(db, f)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(DATABASE_PATH), delete=False) as f:
+        path = f.name
+    try:
+        with open(path, 'wb') as f:
+            pickle.dump(db, f)
+        os.replace(path, DATABASE_PATH)
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
 
 
 def get_safe_filename(name):
@@ -77,7 +85,8 @@ def save_face_image(name, image):
     while os.path.exists(path):
         index += 1
         path = os.path.join(IMAGES_DIR, f"{safe_name}_{index}.jpg")
-    cv2.imwrite(path, image)
+    if not cv2.imwrite(path, image):
+        raise IOError("Could not save face image")
     return path
 
 
@@ -146,6 +155,22 @@ def add_face(name, encoding, image=None):
         save_face_image(name, image)
         
     return len(db['names'])
+
+
+def add_face_samples(name, samples):
+    """Publish all reviewed samples in one database replacement."""
+    db = load_database()
+    written = []
+    try:
+        for encoding, image in samples:
+            written.append(save_face_image(name, image))
+            db['names'].append(name)
+            db['encodings'].append(encoding)
+        save_database(db)
+    except Exception:
+        for path in written:
+            os.unlink(path)
+        raise
 
 
 def remove_face(name):

@@ -947,7 +947,9 @@ Visual representation of people around the robot:
 #### Faces Tab
 Manage the face recognition database:
 - **View registered faces** - Thumbnails with names
-- **Register new face** - Capture from camera
+- **Register a face** - Tap **+**, enter a name and select **Start registration**. Pepper gives fixed English instructions for three views: straight ahead, slightly to your left, then slightly to your right. Only the participant turns between shots. The assistant's conversation language is unchanged.
+- **Review before saving** - Pepper checks for a single, sufficiently large face, head stability, pose and sharpness across fresh camera frames. Retake individual views or select **Save**. Cancelled or expired drafts are discarded. **Add angle** uses the same checks for one extra view.
+- **Deployment** - Update both the Android app and the [head-server scripts](tools/pepper-face-recognition/README.md), including the camera daemon and `face_enrollment.py`, and restart the head services before using guided registration.
 - **Delete faces** - Remove from database
 - **Real-time sync** - Changes reflected immediately
 

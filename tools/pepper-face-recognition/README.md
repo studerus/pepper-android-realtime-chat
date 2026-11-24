@@ -419,7 +419,13 @@ The People & Faces dashboard shows:
   - Gaze (👀 Looking with duration, or ← → ↔ Away)
   - Duration (how long tracked: "5s", "1m 30s", "1h 5m")
 - **Radar Tab**: Visual representation of people around the robot
-- **Faces Tab**: Registered faces with thumbnails, add/delete
+- **Faces Tab**: Review registered faces, start guided registration or add one angle. Onboarding instructions are always in English. The tablet displays the same cues even when speech is unavailable.
+
+Guided registration requires the matching tablet app, camera daemon and face server. Update the files from `scripts/` (including `face_enrollment.py`) and restart the two services together. Updating scripts does not require replacing the face database, photos or models.
+
+The tablet starts an in-memory draft, requests one pose at a time, and receives a JPEG preview (not a face encoding). Only confirmation writes the selected samples. A draft expires after two minutes of inactivity. A separate short timeout in the camera daemon releases the head if communication is lost. Legacy HTTP and WebSocket registration still save a single sample immediately, but use the same capture quality checks.
+
+On heads without the optional `ALBasicAwareness` service the daemon reports `sensor_only`: no movement pause is claimed, and enrollment still rejects moving heads, missing sensor readings and blurry frames.
 - **Settings Tab**: Real-time configurable perception parameters
 
 ## Manual Server Control (Optional)

@@ -38,7 +38,7 @@ fun DashboardOverlay(
     settingsState: PerceptionSettingsState = PerceptionSettingsState(),
     onClose: () -> Unit,
     onRefreshFaces: () -> Unit,
-    onRegisterFace: (String) -> Unit,
+    quietMic: () -> (() -> Unit),
     onDeleteFace: (String) -> Unit,
     onUpdateSettings: (LocalFaceRecognitionService.PerceptionSettings) -> Unit = {},
     onRefreshSettings: () -> Unit = {}
@@ -46,6 +46,7 @@ fun DashboardOverlay(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAddDialog by remember { mutableStateOf(false) }
     var faceToDelete by remember { mutableStateOf<String?>(null) }
+    var enrollment by remember(state.isVisible) { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     if (state.isVisible) {
         Box(
@@ -226,7 +227,7 @@ fun DashboardOverlay(
                         2 -> KnownFacesContent(
                             faceState = faceState,
                             faceService = faceService,
-                            onAddAngle = { name -> onRegisterFace(name) },
+                            onAddAngle = { name -> enrollment = name to true },
                             onDelete = { faceToDelete = it },
                             onRefreshFaces = onRefreshFaces
                         )
@@ -244,10 +245,16 @@ fun DashboardOverlay(
             AddFaceDialog(
                 onDismiss = { showAddDialog = false },
                 onConfirm = { name ->
-                    onRegisterFace(name)
+                    enrollment = name to false
                     showAddDialog = false
                 }
             )
+        }
+
+        enrollment?.let { (name, single) ->
+            FaceEnrollmentDialog(name, single, faceService, quietMic,
+                onDismiss = { enrollment = null },
+                onSaved = { enrollment = null; onRefreshFaces() })
         }
 
         // Delete Confirmation Dialog

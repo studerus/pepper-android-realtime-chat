@@ -26,6 +26,9 @@ import base64
 import subprocess
 import threading
 import struct
+import re
+import uuid
+from contextlib import closing
 import http.client
 import mmap
 from concurrent.futures import ThreadPoolExecutor
@@ -40,7 +43,8 @@ import cv2
 import numpy as np
 
 # Import our modules
-from face_database import add_face, remove_face, remove_face_by_index, list_faces, get_all_encodings, get_safe_filename, get_face_image_count, IMAGES_DIR
+from face_enrollment import Enrollment, EnrollmentError, best_sample
+from face_database import add_face_samples, remove_face, remove_face_by_index, list_faces, get_all_encodings, get_safe_filename, get_face_image_count, IMAGES_DIR
 from recognize_face import capture_image_from_camera, get_face_models, load_ppm_image
 from face_tracker import FaceTracker
 
@@ -433,12 +437,12 @@ def get_synchronized_frame(*, for_tracking=False):
     return get_synchronized_frame_http()
 
 
-def get_synchronized_frame_http():
+def get_synchronized_frame_http(connection=None):
     """
     Legacy HTTP fetcher.
     """
     try:
-        conn = get_persistent_connection()
+        conn = connection or get_persistent_connection()
         
         # Send request
         conn.request("GET", "/frame_bin")
@@ -487,7 +491,8 @@ def get_synchronized_frame_http():
     except (http.client.HTTPException, ConnectionError, OSError) as e:
         # Connection error - force reconnect next time
         print(f"[Camera] Connection error: {e}")
-        close_persistent_connection()
+        if connection is None:
+            close_persistent_connection()
         return None
     except Exception as e:
         print(f"[Camera] Frame error: {e}")
@@ -543,6 +548,21 @@ def get_sensor_data(include_depth=False):
         return None
 
 
+MODEL_LOCK = threading.Lock()
+
+
+def detect_faces(image):
+    with MODEL_LOCK:
+        DETECTOR.setInputSize((image.shape[1], image.shape[0]))
+        _, faces = DETECTOR.detect(image)
+        return faces
+
+
+def encode_face(image, face):
+    with MODEL_LOCK:
+        return RECOGNIZER.feature(RECOGNIZER.alignCrop(image, face)).copy()
+
+
 def detect_faces_only(image, scale_x=1.0, scale_y=1.0):
     """
     Run face detection without recognition.
@@ -550,10 +570,7 @@ def detect_faces_only(image, scale_x=1.0, scale_y=1.0):
     Returns list of face data including raw detector output for later recognition.
     Filters out low-confidence detections (blur, noise) based on DETECTION_THRESHOLD.
     """
-    height, width = image.shape[:2]
-    DETECTOR.setInputSize((width, height))
-    
-    _, faces = DETECTOR.detect(image)
+    faces = detect_faces(image)
     
     if faces is None:
         return []
@@ -614,8 +631,7 @@ def recognize_single_face(image, raw_face):
     
     try:
         # Use the raw face data with landmarks from detector
-        aligned_face = RECOGNIZER.alignCrop(image, raw_face)
-        encoding = RECOGNIZER.feature(aligned_face)
+        encoding = encode_face(image, raw_face)
         
         # Get current threshold from settings
         threshold = get_recognition_threshold()
@@ -910,10 +926,7 @@ def stop_background_tracking():
 
 def recognize_process(image):
     """Process image for recognition using pre-loaded models."""
-    height, width = image.shape[:2]
-    DETECTOR.setInputSize((width, height))
-    
-    _, faces = DETECTOR.detect(image)
+    faces = detect_faces(image)
     
     if faces is None:
         return []
@@ -922,8 +935,7 @@ def recognize_process(image):
     known_names, known_encodings = get_all_encodings()
     
     for face_idx, face in enumerate(faces):
-        aligned_face = RECOGNIZER.alignCrop(image, face)
-        encoding = RECOGNIZER.feature(aligned_face)
+        encoding = encode_face(image, face)
         
         name = "Unknown"
         confidence = 0.0
@@ -993,40 +1005,31 @@ def resume_awareness():
         return False
 
 
+def capture_enrollment_sample(pose):
+    def detect_for_enrollment(image):
+        # Detect at half size on Pepper's CPU; score and encode the original VGA crop.
+        smaller = cv2.resize(image, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+        return detect_faces_only(smaller, image.shape[1]/smaller.shape[1], image.shape[0]/smaller.shape[0])
+
+    # A separate connection avoids consuming the tracking reader's frames.
+    with closing(http.client.HTTPConnection(CAMERA_DAEMON_HOST, CAMERA_DAEMON_PORT, timeout=1.5)) as conn:
+        return best_sample(pose, lambda: get_synchronized_frame_http(conn), detect_for_enrollment, encode_face)
+
+
+ENROLLMENT = Enrollment(pause_awareness, resume_awareness, capture_enrollment_sample, add_face_samples)
+
+
 def ws_register_face(name):
-    """WebSocket callback: Register a face from current camera view.
-    
-    1. Pauses head movements (ALBasicAwareness)
-    2. Captures and registers face (Always VGA now!)
-    3. Resumes head movements
-    """
+    token = uuid.uuid4().hex
     try:
-        # 1. Pause head movements
-        print(f"[Register] Pausing head movements...")
-        pause_awareness()
-        time.sleep(0.5)  # Pause for head to settle
-        
-        # 2. Capture image from camera (Always VGA from Daemon)
-        frame = get_synchronized_frame()
-        if frame is None or frame.get('rgb_image') is None:
-            resume_awareness()
-            return False, "Failed to capture image"
-        
-        image = frame['rgb_image']
-        success, message = register_process(image, name)
-        
-        # 3. Resume head movements
-        print(f"[Register] Resuming head movements...")
-        resume_awareness()
-        
-        return success, message if not success else None
-    except Exception as e:
-        # Try to restore everything on error
-        try:
-            resume_awareness()
-        except:
-            pass
-        return False, str(e)
+        ENROLLMENT.begin(token, name, single=True)
+        ENROLLMENT.take(token, "any")
+        ENROLLMENT.commit(token)
+        return True, None
+    except Exception as exc:
+        return False, str(exc)
+    finally:
+        ENROLLMENT.cancel(token)
 
 
 def ws_delete_face(name):
@@ -1050,48 +1053,28 @@ def ws_list_faces():
         return []
 
 
-def register_process(image, name):
-    """Process image for registration."""
-    height, width = image.shape[:2]
-    DETECTOR.setInputSize((width, height))
-    
-    _, faces = DETECTOR.detect(image)
-    
-    if faces is None or len(faces) == 0:
-        return False, "No face detected"
-        
-    # Use largest face
-    target_face = faces[0]
-    if len(faces) > 1:
-        faces_sorted = sorted(faces, key=lambda f: f[2] * f[3], reverse=True)
-        target_face = faces_sorted[0]
-        
-    aligned_face = RECOGNIZER.alignCrop(image, target_face)
-    feature = RECOGNIZER.feature(aligned_face)
-    
-    if feature is None:
-        return False, "Could not extract features"
-    
-    # Extract face bounding box from original image for thumbnail (with padding)
-    x, y, w, h = int(target_face[0]), int(target_face[1]), int(target_face[2]), int(target_face[3])
-    pad = int(max(w, h) * 0.3)  # 30% padding
-    x1, y1 = max(0, x - pad), max(0, y - pad)
-    x2, y2 = min(width, x + w + pad), min(height, y + h + pad)
-    face_thumbnail = image[y1:y2, x1:x2]
-    
-    # Resize to reasonable size for thumbnail
-    if face_thumbnail.size > 0:
-        thumb_size = 128
-        thumb_h, thumb_w = face_thumbnail.shape[:2]
-        scale = thumb_size / max(thumb_h, thumb_w)
-        new_w, new_h = int(thumb_w * scale), int(thumb_h * scale)
-        face_thumbnail = cv2.resize(face_thumbnail, (new_w, new_h))
+def enrollment_request(action, params):
+    token = params.get("id", [""])[0]
+    if not re.fullmatch(r"[a-f0-9]{32}", token):
+        raise EnrollmentError("invalid")
+    if action == "start":
+        name = params.get("name", [""])[0].strip()
+        if not name or len(name) > 100 or not get_safe_filename(name):
+            raise EnrollmentError("name")
+        ENROLLMENT.begin(token, name, single=params.get("mode") == ["single"])
+    elif action == "capture":
+        preview = ENROLLMENT.take(token, params.get("pose", [""])[0])
+        ok, data = cv2.imencode(".jpg", preview)
+        if not ok:
+            raise EnrollmentError("camera")
+        return {"preview": base64.b64encode(data).decode("ascii")}
+    elif action == "save":
+        ENROLLMENT.commit(token)
+    elif action == "cancel":
+        ENROLLMENT.cancel(token)
     else:
-        face_thumbnail = aligned_face  # Fallback
-        
-    # Save face and image
-    add_face(name, feature, face_thumbnail)
-    return True, "Success"
+        raise EnrollmentError("invalid")
+    return {"ok": True}
 
 
 class FaceHandler(BaseHTTPRequestHandler):
@@ -1220,22 +1203,20 @@ class FaceHandler(BaseHTTPRequestHandler):
                 self._send_json({'error': 'Missing name parameter'}, 400)
                 return
                 
-            # Capture and register
-            img_path = capture_image_from_camera()
-            if not img_path:
-                self._send_json({'error': 'Camera capture failed'}, 500)
-                return
-                
+            success, message = ws_register_face(name)
+            self._send_json({'status': 'registered', 'name': name} if success else {'error': message},
+                            200 if success else 400)
+
+        elif parsed.path.startswith('/enrollment/'):
             try:
-                image = load_ppm_image(img_path)
-                success, message = register_process(image, name)
-                
-                if success:
-                    self._send_json({'status': 'registered', 'name': name})
-                else:
-                    self._send_json({'error': message}, 400)
-            except Exception as e:
-                self._send_json({'error': str(e)}, 500)
+                result = enrollment_request(parsed.path.split('/')[-1], params)
+            except EnrollmentError as exc:
+                self._send_json({'error': str(exc)}, 409)
+            except Exception as exc:
+                print("[Enrollment] Request failed: {}".format(type(exc).__name__))
+                self._send_json({'error': 'server'}, 500)
+            else:
+                self._send_json(result)
         
         elif parsed.path == '/settings':
             # Update perception settings via HTTP

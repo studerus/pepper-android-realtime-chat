@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+import numpy as np
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,3 +39,11 @@ class FaceDatabaseTest(unittest.TestCase):
         self.assertEqual(1, db.remove_face("Max_0"))
         self.assertFalse((self.images / "Max_0_0.jpg").exists())
         self.assertEqual(b"Max_0.jpg", (self.images / "Max_0.jpg").read_bytes())
+
+    def test_batch_failure_leaves_original_database_and_photos(self):
+        before = db.load_database()
+        photos = set(self.images.glob("*.jpg"))
+        with patch.object(db, "save_database", side_effect=IOError("disk full")), self.assertRaises(IOError):
+            db.add_face_samples("Max", [(4, np.zeros((32, 32, 3), dtype=np.uint8))]*3)
+        self.assertEqual(before, db.load_database())
+        self.assertEqual(photos, set(self.images.glob("*.jpg")))

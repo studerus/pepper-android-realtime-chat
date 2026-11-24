@@ -177,14 +177,14 @@ internal fun AddFaceDialog(
         text = {
             Column {
                 Text(
-                    text = "The person should look at Pepper's camera. Enter their name below.",
+                    text = "Stand in front of Pepper. You can review the three photos before saving them on the robot.",
                     fontSize = 14.sp,
                     color = DashboardColors.TextLight
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it.take(100) },
                     label = { Text("Name") },
                     singleLine = true,
                     enabled = !isCapturing,
@@ -210,7 +210,7 @@ internal fun AddFaceDialog(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("Capture & Register")
+                Text("Start registration")
             }
         },
         dismissButton = {

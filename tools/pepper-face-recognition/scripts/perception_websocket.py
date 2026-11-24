@@ -192,7 +192,7 @@ async def handle_client(websocket: websockets.WebSocketServerProtocol, path: str
                             "data": {"success": False, "name": "", "error": "Name is required"}
                         }))
                     elif _register_face_callback:
-                        success, error = _register_face_callback(name)
+                        success, error = await asyncio.get_running_loop().run_in_executor(None, _register_face_callback, name)
                         await websocket.send(json.dumps({
                             "type": "face_registered",
                             "data": {"success": success, "name": name, "error": error}
