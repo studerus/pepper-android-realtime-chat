@@ -11,9 +11,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Icon
@@ -74,6 +76,7 @@ private object VideoButtonColors {
 @Composable
 fun VideoButton(
     isStreaming: Boolean,
+    proactiveVideo: Boolean,
     isPaused: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -129,8 +132,8 @@ fun VideoButton(
     val icon = if (isStreaming) Icons.Default.Videocam else Icons.Default.VideocamOff
 
     val contentDescription = when (visualState) {
-        VideoVisualState.ACTIVE -> stringResource(R.string.video_button_active)
-        VideoVisualState.PAUSED -> stringResource(R.string.video_button_paused)
+        VideoVisualState.ACTIVE -> stringResource(if (proactiveVideo) R.string.video_button_proactive_active else R.string.video_button_active)
+        VideoVisualState.PAUSED -> stringResource(if (proactiveVideo) R.string.video_button_proactive_paused else R.string.video_button_paused)
         VideoVisualState.OFF -> stringResource(R.string.video_button_off)
     }
 
@@ -155,6 +158,14 @@ fun VideoButton(
             tint = iconColor,
             modifier = Modifier.size(28.dp)
         )
+        if (isStreaming && proactiveVideo) {
+            Icon(
+                imageVector = Icons.Filled.ChatBubbleOutline,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.offset(x = 13.dp, y = (-13).dp).size(16.dp)
+            )
+        }
     }
 }
 

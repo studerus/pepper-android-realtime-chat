@@ -196,6 +196,18 @@ class SettingsViewModelTest {
     // ========== Event Consumption Tests ==========
 
     @Test
+    fun `proactive video is saved and takes effect on the next session setup`() {
+        assertFalse(viewModel.settingsState.value.googleProactiveVideo)
+        viewModel.beginEditing()
+        viewModel.setGoogleProactiveVideo(true)
+        verify(repository).googleProactiveVideo = true
+        assertTrue(viewModel.settingsState.value.googleProactiveVideo)
+        assertFalse(viewModel.restartSessionEvent.value)
+        viewModel.commitChanges()
+        assertTrue(viewModel.restartSessionEvent.value)
+    }
+
+    @Test
     fun `show thinking requests a new setup only on Gemini 4 Live`() {
         whenever(repository.googleShowThinking).thenReturn(false)
         whenever(repository.model).thenReturn("models/gemini-3.1-flash-live-preview")

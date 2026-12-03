@@ -45,6 +45,17 @@ class ProviderSettingsPersistenceTest {
         assertEquals(null, repo.idleTimeout)
     }
 
+    @Test fun `proactive video defaults on and preserves an explicit opt-out`() {
+        val repo = repository()
+        whenever(prefs.getBoolean(any(), any())).thenAnswer { values[it.getArgument<String>(0)]?.toBoolean() ?: it.getArgument<Boolean>(1) }
+        whenever(editor.putBoolean(any(), any())).thenAnswer { values[it.getArgument(0)] = it.getArgument<Boolean>(1).toString(); editor }
+        assertEquals(true, repo.googleProactiveVideo)
+        repo.googleProactiveVideo = false
+        assertEquals(false, SettingsRepository(context, mock()).googleProactiveVideo)
+        repo.resetToDefaults()
+        assertEquals(true, repo.googleProactiveVideo)
+    }
+
     @Test fun `provider switch restores scoped choices and migrates legacy values only once`() {
         val repo = repository()
         whenever(context.getString(ch.fhnw.pepper_realtime.R.string.openai_default_model)).thenReturn("default-model")

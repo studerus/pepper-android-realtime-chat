@@ -398,7 +398,14 @@ fun SettingsScreen(
                     }
 
                     // Proactive Audio - not supported in Gemini 3.1
-                    if (!isGemini31 && !isGemini4Live) {
+                    if (isGemini4Live) {
+                        SettingsSwitch(
+                            label = "Proactive Video",
+                            description = "Let Gemini speak about visual changes while the camera is streaming",
+                            checked = settings.googleProactiveVideo,
+                            onCheckedChange = viewModel::setGoogleProactiveVideo
+                        )
+                    } else if (!isGemini31) {
                         SettingsSwitch(
                             label = "Proactive Audio",
                             description = "Allow Gemini to decide not to respond when content is not relevant",

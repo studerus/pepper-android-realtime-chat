@@ -216,6 +216,25 @@ class GeminiLiveSessionTest {
     }
 
     @Test
+    fun `proactive video respects opt-out and is never sent for earlier Gemini models`() {
+        whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        whenever(settings.googleThinkingLevel).thenReturn("minimal")
+        whenever(settings.googleProactiveVideo).thenReturn(false)
+        assertFalse(setupPayload().has("proactivity"))
+        whenever(settings.googleProactiveVideo).thenReturn(true)
+        val config = setupPayload().getJSONObject("proactivity")
+        assertEquals(setOf("proactiveVideo"), config.keySet())
+        assertTrue(config.getBoolean("proactiveVideo"))
+        for (old in listOf(GEMINI_38_LIVE_MODEL, "models/gemini-3.1-flash-live-preview")) {
+            whenever(settings.model).thenReturn(old)
+            assertFalse(setupPayload().has("proactivity"))
+        }
+        whenever(settings.model).thenReturn(GEMINI_38_LIVE_MODEL)
+        whenever(settings.googleProactiveAudio).thenReturn(true)
+        assertEquals(setOf("proactiveAudio"), setupPayload().getJSONObject("proactivity").keySet())
+    }
+
+    @Test
     fun `Gemini 4 context can be updated without requesting speech`() {
         whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
         for (speak in listOf(false, true)) {

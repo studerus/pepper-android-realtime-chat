@@ -733,7 +733,10 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         }
         
         // Proactive audio - not supported in Gemini 3.1
-        if (!isGemini31 && !isGemini4 && settings.googleProactiveAudio) {
+        if (isGemini4 && settings.googleProactiveVideo) {
+            // Gemini 4 already enables proactive audio and includes all video frames by default.
+            setup.put("proactivity", JSONObject().put("proactiveVideo", true))
+        } else if (!isGemini31 && !isGemini4 && settings.googleProactiveAudio) {
             setup.put("proactivity", JSONObject().apply {
                 put("proactiveAudio", true)
             })

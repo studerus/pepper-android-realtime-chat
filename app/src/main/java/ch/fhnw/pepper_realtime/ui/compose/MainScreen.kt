@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import coil.compose.AsyncImage
 import ch.fhnw.pepper_realtime.R
 import ch.fhnw.pepper_realtime.manager.ApiKeyManager
+import ch.fhnw.pepper_realtime.network.RealtimeApiProvider
 import ch.fhnw.pepper_realtime.ui.ChatViewModel
 import ch.fhnw.pepper_realtime.ui.compose.games.DrawingCanvasDialog
 import ch.fhnw.pepper_realtime.ui.compose.games.MemoryGameDialog
@@ -252,6 +253,8 @@ fun MainScreen(
                     if (statusText.isNotEmpty() && isGoogleProvider) {
                         VideoButton(
                             isStreaming = isVideoStreamActive,
+                            proactiveVideo = settingsState.googleProactiveVideo &&
+                                RealtimeApiProvider.isGemini4LiveModel(settingsState.model),
                             isPaused = isRobotSpeakingOrThinking,
                             onClick = onVideoToggle
                         )

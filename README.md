@@ -540,9 +540,18 @@ The default for new Google configurations is `gemini-4-live`. Existing saved mod
 - **Show Thinking**: Display available thinking summaries on Gemini 4 Live at low, medium or high, or on supported older models
 - **Google Search Grounding**: Real-time web search for improved accuracy and reduced hallucinations
 - **Proactive Audio**: Allows Gemini to proactively decide not to respond when content is not relevant (always enabled on Gemini 4 Live; not supported by Gemini 3.1)
+- **Proactive Video** (Gemini 4 Live only, on by default): The camera stays off until you tap the camera button in the chat. While the 1 FPS stream is on, a small speech bubble on the button means Gemini can comment on relevant visual changes without waiting for a question. Turn off Proactive Video in settings to stream without unsolicited comments; your choice is saved. Proactive responses can increase token usage.
 - **Live Video Streaming**: Continuous 1 FPS video stream to Gemini for real-time visual context during conversations. **Recommended for vision tasks** - the video stream provides more reliable visual understanding than static image analysis, as Gemini Live is optimized for continuous video input.
 - **Voice Selection**: The app offers 30 preset voices, including Puck, Charon, Kore, Fenrir and Aoede. It does not list Gemini 4 Live's full voice catalog.
 - **Note**: Gemini 4 Live uses the `v1beta` WebSocket API; older models retain `v1alpha`. See Google's [Live API capabilities](https://ai.google.dev/gemini-api/docs/live-api/capabilities) for incremental updates and model differences.
+
+To measure [Proactive Video](https://aistudio.google.com/docs/live-api/capabilities#proactive-video), run
+`python tools/gemini_proactive_video_ab.py --output video-usage.json` from the repository root
+(Python 3.11+, Pillow, websockets 14+, and a configured Google API key). This makes live,
+potentially billable requests: two paired five-minute blocks with identical synthetic JPEGs
+at 1 FPS, minimal thinking, no microphone and no robot tools. Each block ends with the same
+short spoken-response request so that even a silent control session can report usage.
+The JSON records usage reports and separates spontaneous audio from that final request.
 
 ### Optional APIs (Extended Features)
 

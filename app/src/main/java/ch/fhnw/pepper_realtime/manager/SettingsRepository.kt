@@ -265,6 +265,10 @@ class SettingsRepository @Inject constructor(
     var googleProactiveAudio: Boolean
         get() = settings.getBoolean(KEY_GOOGLE_PROACTIVE_AUDIO, false)
         set(value) = settings.edit().putBoolean(KEY_GOOGLE_PROACTIVE_AUDIO, value).apply()
+
+    var googleProactiveVideo: Boolean
+        get() = settings.getBoolean(KEY_GOOGLE_PROACTIVE_VIDEO, true)
+        set(value) = settings.edit().putBoolean(KEY_GOOGLE_PROACTIVE_VIDEO, value).apply()
     
     // Show thinking traces in chat (only works when thinking budget > 0)
     var googleShowThinking: Boolean
@@ -345,6 +349,7 @@ class SettingsRepository @Inject constructor(
         private const val KEY_GOOGLE_THINKING_LEVEL = "googleThinkingLevel"
         private const val KEY_GOOGLE_AFFECTIVE_DIALOG = "googleAffectiveDialog"
         private const val KEY_GOOGLE_PROACTIVE_AUDIO = "googleProactiveAudio"
+        private const val KEY_GOOGLE_PROACTIVE_VIDEO = "googleProactiveVideo"
         private const val KEY_GOOGLE_SHOW_THINKING = "googleShowThinking"
         private const val KEY_GOOGLE_SEARCH_GROUNDING = "googleSearchGrounding"
         private const val KEY_GOOGLE_CONTEXT_COMPRESSION = "googleContextCompression"
@@ -360,7 +365,7 @@ class SettingsRepository @Inject constructor(
             KEY_IDLE_TIMEOUT, KEY_NOISE_REDUCTION, KEY_EAGERNESS, KEY_OPENAI_REASONING_EFFORT,
             KEY_GOOGLE_START_SENSITIVITY, KEY_GOOGLE_END_SENSITIVITY, KEY_GOOGLE_PREFIX_PADDING_MS,
             KEY_GOOGLE_SILENCE_DURATION_MS, KEY_GOOGLE_THINKING_BUDGET, KEY_GOOGLE_THINKING_LEVEL,
-            KEY_GOOGLE_AFFECTIVE_DIALOG, KEY_GOOGLE_PROACTIVE_AUDIO, KEY_GOOGLE_SHOW_THINKING,
+            KEY_GOOGLE_AFFECTIVE_DIALOG, KEY_GOOGLE_PROACTIVE_AUDIO, KEY_GOOGLE_PROACTIVE_VIDEO, KEY_GOOGLE_SHOW_THINKING,
             KEY_GOOGLE_SEARCH_GROUNDING, KEY_GOOGLE_CONTEXT_COMPRESSION, KEY_XAI_WEB_SEARCH, KEY_XAI_X_SEARCH
         )
 

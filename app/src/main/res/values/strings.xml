@@ -93,6 +93,8 @@
     
     <!-- Video Button Content Descriptions -->
     <string name="video_button_active">Video streaming active - tap to stop</string>
+    <string name="video_button_proactive_active">Video streaming with proactive comments - tap to stop</string>
+    <string name="video_button_proactive_paused">Video streaming paused, proactive comments enabled - tap to stop</string>
     <string name="video_button_paused">Video streaming paused</string>
     <string name="video_button_off">Video streaming off - tap to start</string>
     

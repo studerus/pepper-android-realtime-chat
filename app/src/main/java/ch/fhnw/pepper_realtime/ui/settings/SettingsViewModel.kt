@@ -73,6 +73,7 @@ class SettingsViewModel @Inject constructor(
             googleThinkingLevel = settingsRepository.googleThinkingLevel,
             googleAffectiveDialog = settingsRepository.googleAffectiveDialog,
             googleProactiveAudio = settingsRepository.googleProactiveAudio,
+            googleProactiveVideo = settingsRepository.googleProactiveVideo,
             googleShowThinking = settingsRepository.googleShowThinking,
             googleSearchGrounding = settingsRepository.googleSearchGrounding,
             googleContextCompression = settingsRepository.googleContextCompression,
@@ -365,6 +366,14 @@ class SettingsViewModel @Inject constructor(
         }
     }
     
+    fun setGoogleProactiveVideo(enabled: Boolean) {
+        if (enabled != settingsRepository.googleProactiveVideo) {
+            settingsRepository.googleProactiveVideo = enabled
+            _settingsState.update { it.copy(googleProactiveVideo = enabled) }
+            triggerGoogleSettingChange()
+        }
+    }
+
     fun setGoogleProactiveAudio(enabled: Boolean) {
         if (enabled != settingsRepository.googleProactiveAudio) {
             settingsRepository.googleProactiveAudio = enabled

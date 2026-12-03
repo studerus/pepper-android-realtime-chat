@@ -42,6 +42,7 @@ data class SettingsState(
     val googleThinkingLevel: String = "minimal",
     val googleAffectiveDialog: Boolean = false,
     val googleProactiveAudio: Boolean = false,
+    val googleProactiveVideo: Boolean = true,
     val googleShowThinking: Boolean = false,
     val googleSearchGrounding: Boolean = false,
     val googleContextCompression: Boolean = true,
