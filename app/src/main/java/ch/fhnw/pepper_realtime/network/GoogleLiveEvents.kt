@@ -65,7 +65,10 @@ object GoogleLiveEvents {
         val turnComplete: Boolean? = null,
 
         @SerializedName("generationComplete")
-        val generationComplete: Boolean? = null
+        val generationComplete: Boolean? = null,
+
+        @SerializedName("interactionStatus")
+        val interactionStatus: String? = null
     )
 
     /**

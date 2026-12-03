@@ -176,6 +176,55 @@ class GeminiLiveSessionTest {
     }
 
     @Test
+    fun `Gemini 4 is the Google default and only the new model switches API versions`() {
+        val provider = RealtimeApiProvider.GOOGLE_GEMINI
+        val default = provider.getWebSocketUrl(null, null, "test")
+        assertTrue(default.contains(".v1beta."))
+        assertEquals(default, provider.getWebSocketUrl(null, GEMINI_4_LIVE_MODEL, "test"))
+        assertTrue(provider.getWebSocketUrl(null, GEMINI_38_LIVE_MODEL, "test").contains(".v1alpha."))
+        assertFalse(RealtimeApiProvider.isGemini4LiveModel("models/gemini-4-live-translate"))
+    }
+
+    @Test
+    fun `Gemini 4 setup and tool responses follow the negotiated thinking level`() {
+        whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        whenever(settings.googleShowThinking).thenReturn(true)
+        whenever(settings.googleProactiveAudio).thenReturn(true)
+        whenever(settings.enabledTools).thenReturn(setOf("get_current_datetime"))
+        setField("toolRegistry", ToolRegistry())
+        setField("toolContext", mock<ToolContext>())
+        setField("resumeSetupHandle", "checkpoint")
+        for (level in listOf("minimal", "low", "medium", "high")) {
+            whenever(settings.googleThinkingLevel).thenReturn(level)
+            val setup = setupPayload()
+            assertEquals(GEMINI_4_LIVE_MODEL, setup.getString("model"))
+            assertEquals("checkpoint", setup.getJSONObject("sessionResumption").getString("handle"))
+            assertEquals("en", setup.getJSONObject("inputAudioTranscription").getJSONArray("languageCodes").getString(0))
+            assertFalse(setup.has("proactivity"))
+            val thinking = setup.getJSONObject("generationConfig").getJSONObject("thinkingConfig")
+            assertEquals(level.uppercase(), thinking.getString("thinkingLevel"))
+            assertFalse(thinking.has("thinkingBudget"))
+            assertEquals(level != "minimal", thinking.optBoolean("includeThoughts"))
+            val declaration = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").getJSONObject(0)
+            assertEquals(if (level == "minimal") "BLOCKING" else "NON_BLOCKING", declaration.getString("behavior"))
+            whenever(settings.googleThinkingLevel).thenReturn("minimal")
+            assertTrue(session.sendGoogleToolResult("call", "play_animation", "{}", "SILENT"))
+            val response = messages.last().getJSONObject("toolResponse").getJSONArray("functionResponses").getJSONObject(0)
+            assertEquals(level == "minimal", response.has("scheduling"))
+            assertFalse(response.getJSONObject("response").has("scheduling"))
+        }
+    }
+
+    @Test
+    fun `Gemini 4 context can be updated without requesting speech`() {
+        whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        for (speak in listOf(false, true)) {
+            assertTrue(session.sendGoogleTextMessage("card revealed", speak))
+            assertEquals(speak, messages.last().getJSONObject("clientContent").getBoolean("turnComplete"))
+        }
+    }
+
+    @Test
     fun `3_8 preserves silent tool scheduling`() {
         assertTrue(session.sendGoogleToolResult("call1", "analyze_vision", "{}", "SILENT"))
         val response = messages.single().getJSONObject("toolResponse")
@@ -184,11 +233,11 @@ class GeminiLiveSessionTest {
     }
 
     @Test
-    fun `vision image is returned once as a function response part on 3_1 and 3_8`() {
+    fun `vision image is returned once as a function response part on supported models`() {
         val imageData = "aW1hZ2U="
         val parts = JSONArray().put(JSONObject().put("inlineData", JSONObject()
             .put("mimeType", "image/jpeg").put("data", imageData)))
-        for (model in listOf("models/gemini-3.1-flash-live-preview", GEMINI_38_LIVE_MODEL)) {
+        for (model in listOf("models/gemini-3.1-flash-live-preview", GEMINI_38_LIVE_MODEL, GEMINI_4_LIVE_MODEL)) {
             whenever(settings.model).thenReturn(model)
             messages.clear()
             assertTrue(RealtimeApiProvider.supportsGoogleImageToolResponse(model))

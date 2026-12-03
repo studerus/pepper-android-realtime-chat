@@ -415,7 +415,7 @@ class RealtimeEventHandler(val listener: Listener) {
         }
 
         // Handle model turn (audio/text parts)
-        if (content.modelTurn != null) {
+        if (content.modelTurn != null || content.interactionStatus == "IN_PROGRESS") {
             // Signal model turn started on first modelTurn (mutes microphone)
             signalModelTurnStartedIfNeeded()
         }
@@ -449,8 +449,13 @@ class RealtimeEventHandler(val listener: Listener) {
             }
         }
 
-        // Handle turn complete
-        if (content.turnComplete == true) {
+        // In thinking mode a spoken progress update can end while the interaction continues.
+        val interactionComplete = when (content.interactionStatus) {
+            "IN_PROGRESS" -> false
+            "IDLE" -> true
+            else -> content.turnComplete == true
+        }
+        if (content.turnComplete == true || interactionComplete) {
             // Log collected thinking and output
             if (googleThinkingBuffer.isNotEmpty()) {
                 val thinking = googleThinkingBuffer.toString()
@@ -468,7 +473,7 @@ class RealtimeEventHandler(val listener: Listener) {
             lastGoogleInputTranscriptAt = null
             listener.onAudioDone()
             // Create a synthetic ResponseDone for compatibility
-            listener.onResponseDone(RealtimeEvents.ResponseDone())
+            if (interactionComplete) listener.onResponseDone(RealtimeEvents.ResponseDone())
         }
     }
 }

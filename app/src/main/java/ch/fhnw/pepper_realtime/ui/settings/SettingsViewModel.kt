@@ -377,7 +377,8 @@ class SettingsViewModel @Inject constructor(
         if (enabled != settingsRepository.googleShowThinking) {
             settingsRepository.googleShowThinking = enabled
             _settingsState.update { it.copy(googleShowThinking = enabled) }
-            // No restart needed - this is a UI-only setting
+            // Gemini 4 negotiates includeThoughts during setup; older models filter locally.
+            if (RealtimeApiProvider.isGemini4LiveModel(settingsRepository.model)) triggerGoogleSettingChange()
         }
     }
     

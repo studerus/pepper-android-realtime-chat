@@ -9,6 +9,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 
 /**
@@ -68,6 +69,17 @@ class RealtimeEventHandlerTest {
     }
 
     // ========== Response Events ==========
+
+    @Test
+    fun `Gemini spoken progress is not a completed response until idle`() {
+        eventHandler.handle("""{"serverContent":{"turnComplete":true,"interactionStatus":"IN_PROGRESS"}}""")
+        verify(mockListener).onGoogleModelTurnStarted()
+        verify(mockListener).onAudioDone()
+        verify(mockListener, never()).onResponseDone(any())
+        eventHandler.handle("""{"serverContent":{"turnComplete":true,"interactionStatus":"IDLE"}}""")
+        verify(mockListener, times(2)).onAudioDone()
+        verify(mockListener).onResponseDone(any())
+    }
 
     @Test
     fun `handles response_created event`() {

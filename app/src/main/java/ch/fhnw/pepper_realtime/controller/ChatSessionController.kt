@@ -208,7 +208,8 @@ class ChatSessionController @Inject constructor(
             val sentTool = if (isGoogle && toolName != null) {
                 // Google uses different format and continues automatically
                 // For analyze_vision, use SILENT scheduling to avoid double response
-                val scheduling = if (toolName == "analyze_vision") "SILENT" else null
+                val scheduling = if (toolName == "analyze_vision" &&
+                    !RealtimeApiProvider.supportsGoogleImageToolResponse(settingsRepository.model)) "SILENT" else null
                 sessionManager.sendGoogleToolResult(callId, toolName, result, scheduling)
             } else {
                 sessionManager.sendToolResult(callId, result)
@@ -465,7 +466,7 @@ class ChatSessionController @Inject constructor(
             }
 
             val headersOrNull = if (headers.isEmpty()) null else headers
-            checkpointModel = selectedModel.takeIf { provider.isGoogleProvider() && RealtimeApiProvider.isGemini31Model(it) }
+            checkpointModel = selectedModel.takeIf { provider.isGoogleProvider() && RealtimeApiProvider.supportsGoogleSessionResumption(it) }
             idleFallbackHandle = pending.resumeHandle
             if (pending.resumeHandle != null) sessionManager.resumeGoogleSession(url, headersOrNull, pending.resumeHandle)
             else sessionManager.connect(url, headersOrNull)

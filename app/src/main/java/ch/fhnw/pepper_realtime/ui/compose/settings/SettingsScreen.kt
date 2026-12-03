@@ -16,6 +16,7 @@ import ch.fhnw.pepper_realtime.manager.ConversationLanguage
 import ch.fhnw.pepper_realtime.manager.SettingsRepository
 import ch.fhnw.pepper_realtime.network.RealtimeApiProvider
 import ch.fhnw.pepper_realtime.network.GEMINI_38_LIVE_MODEL
+import ch.fhnw.pepper_realtime.network.GEMINI_4_LIVE_MODEL
 import ch.fhnw.pepper_realtime.network.XAI_FAST_MODEL
 import ch.fhnw.pepper_realtime.network.XAI_VOICE_3_MODEL
 import ch.fhnw.pepper_realtime.network.XAI_THINK_FAST_1_MODEL
@@ -58,6 +59,7 @@ fun SettingsScreen(
     val isGoogleProvider = settings.apiProvider == RealtimeApiProvider.GOOGLE_GEMINI.name
     val isGemini31 = RealtimeApiProvider.isGemini31Model(settings.model)
     val isGemini38Live = RealtimeApiProvider.isGemini38LiveModel(settings.model)
+    val isGemini4Live = RealtimeApiProvider.isGemini4LiveModel(settings.model)
     
     // Options - dynamic based on provider
     val openAiModels = listOf(
@@ -79,6 +81,7 @@ fun SettingsScreen(
     // Google Live API requires models/ prefix for BidiGenerateContent
     // Include fallback model for debugging
     val googleModels = listOf(
+        GEMINI_4_LIVE_MODEL,
         GEMINI_38_LIVE_MODEL,
         "models/gemini-3.1-flash-live-preview",
         "models/gemini-2.5-flash-native-audio-preview-12-2025",
@@ -375,8 +378,7 @@ fun SettingsScreen(
                         valueDisplay = "${settings.googleSilenceDurationMs} ms"
                     )
                     
-                    if (isGemini31) {
-                        // Gemini 3.1: thinkingLevel dropdown
+                    if (isGemini31 || isGemini4Live) {
                         val thinkingLevels = listOf("minimal", "low", "medium", "high")
                         SettingsDropdown(
                             label = "Thinking Level",
@@ -396,7 +398,7 @@ fun SettingsScreen(
                     }
 
                     // Proactive Audio - not supported in Gemini 3.1
-                    if (!isGemini31) {
+                    if (!isGemini31 && !isGemini4Live) {
                         SettingsSwitch(
                             label = "Proactive Audio",
                             description = "Allow Gemini to decide not to respond when content is not relevant",
@@ -405,9 +407,9 @@ fun SettingsScreen(
                         )
                     }
                     
-                    if (!isGemini38Live) SettingsSwitch(
+                    if (!isGemini38Live && (!isGemini4Live || settings.googleThinkingLevel != "minimal")) SettingsSwitch(
                         label = "Show Thinking",
-                        description = if (isGemini31) "Display AI thinking traces in chat" else "Display AI thinking traces in chat (requires Thinking Budget > 0)",
+                        description = if (isGemini31 || isGemini4Live) "Display AI thinking traces in chat" else "Display AI thinking traces in chat (requires Thinking Budget > 0)",
                         checked = settings.googleShowThinking,
                         onCheckedChange = { viewModel.setGoogleShowThinking(it) }
                     )

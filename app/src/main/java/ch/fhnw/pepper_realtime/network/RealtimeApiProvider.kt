@@ -9,6 +9,7 @@ const val XAI_DEFAULT_MODEL = XAI_VOICE_3_MODEL
 const val XAI_FAST_MODEL = "grok-voice-fast-1.0"
 const val XAI_LEGACY_MODEL_LABEL = "Grok Voice Agent"
 const val GEMINI_38_LIVE_MODEL = "models/gemini-3.8-live"
+const val GEMINI_4_LIVE_MODEL = "models/gemini-4-live"
 
 /**
  * Enumeration of available Realtime API providers
@@ -22,7 +23,7 @@ enum class RealtimeApiProvider(
     OPENAI_DIRECT("OpenAI Direct", "gpt-realtime-1.5"),
     XAI("x.ai Grok", XAI_DEFAULT_MODEL),
     // Google Live API requires models/ prefix for BidiGenerateContent
-    GOOGLE_GEMINI("Google Gemini", GEMINI_38_LIVE_MODEL);
+    GOOGLE_GEMINI("Google Gemini", GEMINI_4_LIVE_MODEL);
 
     fun getDisplayName(): String = displayName
 
@@ -56,8 +57,10 @@ enum class RealtimeApiProvider(
             }
             OPENAI_DIRECT -> "wss://api.openai.com/v1/realtime?model=$actualModel"
             XAI -> "wss://api.x.ai/v1/realtime?model=$actualModel"
-            // v1alpha is required for newer native audio models
-            GOOGLE_GEMINI -> "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${googleApiKey ?: ""}"
+            GOOGLE_GEMINI -> {
+                val version = if (isGemini4LiveModel(actualModel)) "v1beta" else "v1alpha"
+                "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$version.GenerativeService.BidiGenerateContent?key=${googleApiKey ?: ""}"
+            }
         }
     }
 
@@ -157,8 +160,14 @@ enum class RealtimeApiProvider(
         fun isGemini38LiveModel(model: String?): Boolean =
             model?.trim()?.lowercase()?.removePrefix("models/") == "gemini-3.8-live"
 
+        fun isGemini4LiveModel(model: String?): Boolean =
+            model?.trim()?.removePrefix("models/") == GEMINI_4_LIVE_MODEL.removePrefix("models/")
+
         fun supportsGoogleImageToolResponse(model: String?): Boolean =
-            isGemini31Model(model) || isGemini38LiveModel(model)
+            isGemini31Model(model) || isGemini38LiveModel(model) || isGemini4LiveModel(model)
+
+        fun supportsGoogleSessionResumption(model: String?): Boolean =
+            isGemini31Model(model) || isGemini4LiveModel(model)
 
         /**
          * Returns true for OpenAI Realtime models that support configurable reasoning effort

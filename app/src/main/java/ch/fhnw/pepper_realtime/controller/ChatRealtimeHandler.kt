@@ -478,12 +478,12 @@ class ChatRealtimeHandler(
                 }
 
                 // Send result back to Google
-                if (skipResponse) {
+                if (skipResponse && !RealtimeApiProvider.isGemini4LiveModel(settingsRepository.model)) {
                     Log.d(TAG, "Google: Skipping tool response for '$toolName' (skipResponseIfAnnounced)")
                 } else {
                     val legacyVision = toolName == "analyze_vision" &&
                         !RealtimeApiProvider.supportsGoogleImageToolResponse(settingsRepository.model)
-                    val scheduling = if (legacyVision) "SILENT" else null
+                    val scheduling = if (legacyVision || skipResponse) "SILENT" else null
                     val sent = sessionManager.sendGoogleToolResult(callId, toolName, responseResult, scheduling, imageParts)
                     if (!sent) {
                         Log.e(TAG, "Failed to send Google tool result for $toolName")

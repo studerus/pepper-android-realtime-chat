@@ -196,6 +196,17 @@ class SettingsViewModelTest {
     // ========== Event Consumption Tests ==========
 
     @Test
+    fun `show thinking requests a new setup only on Gemini 4 Live`() {
+        whenever(repository.googleShowThinking).thenReturn(false)
+        whenever(repository.model).thenReturn("models/gemini-3.1-flash-live-preview")
+        viewModel.setGoogleShowThinking(true)
+        assertFalse(viewModel.restartSessionEvent.value)
+        whenever(repository.model).thenReturn("models/gemini-4-live")
+        viewModel.setGoogleShowThinking(true)
+        assertTrue(viewModel.restartSessionEvent.value)
+    }
+
+    @Test
     fun `consumeRestartSessionEvent resets event`() {
         viewModel.setModel("new-model")
         assertTrue(viewModel.restartSessionEvent.value)

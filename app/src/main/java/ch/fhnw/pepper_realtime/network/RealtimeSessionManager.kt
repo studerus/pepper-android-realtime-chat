@@ -83,6 +83,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
     private var pendingSetup: PendingSetup? = null
     private var updateAfterSetup = false
     private var resumeSetupHandle: String? = null
+    @Volatile private var gemini4ThinkingLevel: String? = null
     @Volatile var hasSentConversationInput = false
         private set
 
@@ -620,12 +621,17 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
             }
             val error = parsedResult?.takeUnless { it.isNull("error") }?.optString("error").orEmpty()
             val success = error.isBlank() && (parsedResult?.optBoolean("success", true) ?: true)
-            val effectiveScheduling = if (RealtimeApiProvider.isGemini31Model(settingsRepository?.model)) null else scheduling
+            val level = gemini4ThinkingLevel
+            val effectiveScheduling = when {
+                level != null -> scheduling.takeIf { level == "MINIMAL" }
+                RealtimeApiProvider.isGemini31Model(settingsRepository?.model) -> null
+                else -> scheduling
+            }
             val normalizedResponse = JSONObject().apply {
                 put("success", success)
                 put("result", parsedResult ?: resultJson)
                 if (error.isNotBlank()) put("error", error)
-                if (effectiveScheduling != null) {
+                if (level == null && effectiveScheduling != null) {
                     put("scheduling", effectiveScheduling)
                 }
             }
@@ -636,6 +642,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
                         put("id", callId)
                         put("name", toolName)
                         put("response", normalizedResponse)
+                        if (level != null && effectiveScheduling != null) put("scheduling", effectiveScheduling)
                         if (parts != null) put("parts", parts)
                     }))
                 })
@@ -660,6 +667,10 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
         // Model
         setup.put("model", settings.model)
+        val isGemini4 = RealtimeApiProvider.isGemini4LiveModel(settings.model)
+        val level = if (isGemini4) settings.googleThinkingLevel.uppercase()
+            .takeIf { it in setOf("LOW", "MEDIUM", "HIGH") } ?: "MINIMAL" else null
+        gemini4ThinkingLevel = level
 
         // Generation config with audio output and voice
         val generationConfig = JSONObject().apply {
@@ -674,9 +685,9 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         }
         setup.put("generationConfig", generationConfig)
 
-        // Gemini 3.8 supports language hints for ASR without locking the spoken response language.
+        // Input hints do not restrict the spoken response language.
         val inputTranscription = JSONObject()
-        if (RealtimeApiProvider.isGemini38LiveModel(settings.model)) {
+        if (isGemini4 || RealtimeApiProvider.isGemini38LiveModel(settings.model)) {
             ConversationLanguage.fromCode(settings.preferredConversationLanguage).transcriptionHint?.let { hint ->
                 inputTranscription.put("languageCodes", JSONArray().put(hint))
             }
@@ -703,8 +714,15 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         
         // Thinking config - format differs between model generations
         val isGemini31 = RealtimeApiProvider.isGemini31Model(settings.model)
-        if (isGemini31) {
+        if (RealtimeApiProvider.supportsGoogleSessionResumption(settings.model)) {
             setup.put("sessionResumption", JSONObject().apply { resumeSetupHandle?.let { put("handle", it) } })
+        }
+        if (level != null) {
+            generationConfig.put("thinkingConfig", JSONObject().apply {
+                put("thinkingLevel", level)
+                if (level != "MINIMAL" && settings.googleShowThinking) put("includeThoughts", true)
+            })
+        } else if (isGemini31) {
             generationConfig.put("thinkingConfig", JSONObject().apply {
                 put("thinkingLevel", settings.googleThinkingLevel)
             })
@@ -715,7 +733,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         }
         
         // Proactive audio - not supported in Gemini 3.1
-        if (!isGemini31 && settings.googleProactiveAudio) {
+        if (!isGemini31 && !isGemini4 && settings.googleProactiveAudio) {
             setup.put("proactivity", JSONObject().apply {
                 put("proactiveAudio", true)
             })
@@ -744,7 +762,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
         // Tools (using Google's format: google_search and/or functionDeclarations)
         val enabledTools = settings.enabledTools
-        val googleTools = buildGoogleToolsDefinition(enabledTools)
+        val googleTools = buildGoogleToolsDefinition(enabledTools, level)
         if (googleTools.length() > 0) {
             setup.put("tools", googleTools)
         }
@@ -763,7 +781,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
      * Build tools definition in Google's format.
      * Includes functionDeclarations for custom tools and optional google_search for grounding.
      */
-    private fun buildGoogleToolsDefinition(enabledTools: Set<String>): JSONArray {
+    private fun buildGoogleToolsDefinition(enabledTools: Set<String>, gemini4Level: String?): JSONArray {
         val toolsArray = JSONArray()
         val functionDeclarations = JSONArray()
 
@@ -799,11 +817,11 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
                     // NON_BLOCKING is required for scheduling to work
                     val legacyVision = toolName == "analyze_vision" &&
                         !RealtimeApiProvider.supportsGoogleImageToolResponse(settingsRepository?.model)
-                    if (legacyVision || tool.skipResponseIfAnnounced) {
+                    if (legacyVision || tool.skipResponseIfAnnounced || (gemini4Level != null && gemini4Level != "MINIMAL")) {
                         put("behavior", "NON_BLOCKING")
                         Log.i(TAG, "Tool '$toolName' marked as NON_BLOCKING (skipResponseIfAnnounced=${tool.skipResponseIfAnnounced})")
-                    } else if (RealtimeApiProvider.isGemini38LiveModel(settingsRepository?.model)) {
-                        // 3.8 defaults to NON_BLOCKING; preserve existing tool sequencing.
+                    } else if (gemini4Level != null || RealtimeApiProvider.isGemini38LiveModel(settingsRepository?.model)) {
+                        // Preserve synchronous sequencing when the model supports it.
                         put("behavior", "BLOCKING")
                     }
                     

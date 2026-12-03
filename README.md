@@ -156,7 +156,7 @@ A multimodal AI system for the Pepper robot powered by advanced speech-to-speech
   - **OpenAI** - gpt-realtime-2.1, gpt-realtime-2.1-mini, gpt-realtime-2 (GPT-5-class reasoning models with configurable effort levels), gpt-realtime-1.5, gpt-realtime, gpt-realtime-mini, gpt-4o-realtime-preview, gpt-4o-mini-realtime-preview
   - **Azure OpenAI** - Same models with network-level isolation and customer-managed encryption for enterprise compliance
   - **x.ai** - grok-voice-3.0 (default for new configurations), grok-voice-think-fast-2.0, grok-voice-think-fast-1.0, grok-voice-fast-1.0 via the Voice Agent API with native web/X search
-  - **Google** - gemini-3.8-live (default for new configurations), gemini-3.1-flash-live-preview, gemini-2.5-flash-native-audio-preview-12-2025, gemini-2.0-flash-live-001 via the Gemini Live API with native audio and 30 voices
+  - **Google** - gemini-4-live (default for new configurations), gemini-3.8-live, gemini-3.1-flash-live-preview, gemini-2.5-flash-native-audio-preview-12-2025, gemini-2.0-flash-live-001 via the Gemini Live API with native audio and 30 voices
 - **Audio Input Modes** - Two optimized modes for voice capture:
   - **Direct Audio** - Low-latency streaming with native voice activity detection
   - **Azure Speech STT** - Speech is first transcribed to text via Azure Speech Services; performs better for regional dialects (e.g., Swiss German) and provides confidence scores that inform the AI when transcription quality may be uncertain
@@ -529,20 +529,20 @@ This allows the Android app to automatically start the face recognition server v
 2. Create an API key
 3. Uses the Gemini Live API with native audio capabilities
 
-The default for new Google configurations is `gemini-3.8-live`. Existing saved model selections are preserved; Gemini 3.1 and older models remain selectable.
+The default for new Google configurations is `gemini-4-live`. Existing saved model selections are preserved; Gemini 3.8, 3.1 and older models remain selectable.
 
 **Unique Features:**
 - **Native Audio Model**: End-to-end speech model (audio in, audio out) without separate STT/TTS
 - **Automatic Voice Activity Detection**: Configurable start/end sensitivity, prefix padding, and silence duration
-- **Incremental Context Updates**: Gemini 3.8 Live receives silent updates via `clientContent` with `turnComplete=false`. In Memory, card reveals and mismatches update context without requesting speech; matching pairs and game completion request a response. Gemini 3.1 still skips silent text updates because its realtime text input always triggers a response.
-- **Vision Tool Responses**: On Gemini 3.1 and 3.8 Live, `analyze_vision` returns the captured image directly in `toolResponse.functionResponses[].parts[].inlineData`, alongside the matching tool call ID. No duplicate image frames or extra acknowledgment turn are needed. Older Gemini models retain the separate image-message path. See the [Live API tool response reference](https://ai.google.dev/api/live#bidigeneratecontenttoolresponse).
-- **Thinking Settings**: Gemini 3.1 offers a thinking level; older models offer a thinking budget. Gemini 3.8 Live has no configurable thinking level or budget. Google provides configurable reasoning in the separate [Gemini 3.8 Live Extended Thinking model](https://aistudio.google.com/docs/live-api/thinking), which this app does not currently support.
-- **Show Thinking**: Display available AI thinking traces for the older models
+- **Incremental Context Updates**: Gemini 4 Live and 3.8 Live receive silent updates via `clientContent` with `turnComplete=false`. In Memory, card reveals and mismatches update context without requesting speech; matching pairs and game completion request a response. Gemini 3.1 still skips silent text updates because its realtime text input always triggers a response.
+- **Vision Tool Responses**: On Gemini 4, 3.8 and 3.1 Live, `analyze_vision` returns the captured image directly in `toolResponse.functionResponses[].parts[].inlineData`, alongside the matching tool call ID. No duplicate image frames or extra acknowledgment turn are needed. Older Gemini models retain the separate image-message path. See the [Live API tool response reference](https://ai.google.dev/api/live#bidigeneratecontenttoolresponse).
+- **Thinking Settings**: Gemini 4 Live offers minimal (default), low, medium and high. Minimal prioritizes response latency. At higher levels the model can speak progress updates while tools run. Gemini 3.1 also offers a thinking level; Gemini 3.8 Live has no configurable level. Older models use a thinking budget. See [Thinking in the Live API](https://aistudio.google.com/docs/live-api/thinking).
+- **Show Thinking**: Display available thinking summaries on Gemini 4 Live at low, medium or high, or on supported older models
 - **Google Search Grounding**: Real-time web search for improved accuracy and reduced hallucinations
-- **Proactive Audio**: Allows Gemini to proactively decide not to respond when content is not relevant (not supported by Gemini 3.1)
+- **Proactive Audio**: Allows Gemini to proactively decide not to respond when content is not relevant (always enabled on Gemini 4 Live; not supported by Gemini 3.1)
 - **Live Video Streaming**: Continuous 1 FPS video stream to Gemini for real-time visual context during conversations. **Recommended for vision tasks** - the video stream provides more reliable visual understanding than static image analysis, as Gemini Live is optimized for continuous video input.
-- **30 Distinct Voices**: Extensive selection including Puck, Charon, Kore, Fenrir, Aoede, and many more
-- **Note**: Uses the `v1alpha` WebSocket API. See Google's [Live API capabilities](https://ai.google.dev/gemini-api/docs/live-api/capabilities) for incremental updates and model differences.
+- **Voice Selection**: The app offers 30 preset voices, including Puck, Charon, Kore, Fenrir and Aoede. It does not list Gemini 4 Live's full voice catalog.
+- **Note**: Gemini 4 Live uses the `v1beta` WebSocket API; older models retain `v1alpha`. See Google's [Live API capabilities](https://ai.google.dev/gemini-api/docs/live-api/capabilities) for incremental updates and model differences.
 
 ### Optional APIs (Extended Features)
 
@@ -778,7 +778,7 @@ Recognition settings are separate from **Preferred Conversation Language**:
 **Direct Audio Mode:**
 - OpenAI/Azure OpenAI have a separate **Transcription Language (ISO-639-1)** setting for displayed input transcripts, not the model's response language.
 - The model receives audio directly; the Azure **Speech Language** dropdown does not apply to this mode.
-- For **Gemini 3.8 Live**, the conversation preference also supplies an input transcription `languageCodes` hint (Swiss German uses `de-CH`). **No preference** leaves automatic detection unchanged; older Gemini models receive no hint. This documented [ASR hint](https://aistudio.google.com/api-reference/live#AudioTranscriptionConfig) can assist transcription but does not enforce response language or prove that the model understood the audio correctly. Output transcription remains unhinted, so an unintended output-language switch is not deliberately masked. No output `languageCode` restriction is sent, and the separate Azure STT/OpenAI transcription settings remain unchanged.
+- For **Gemini 4 Live and 3.8 Live**, the conversation preference also supplies an input transcription `languageCodes` hint (Swiss German uses `de-CH`). **No preference** leaves automatic detection unchanged; older Gemini models receive no hint. This documented [ASR hint](https://aistudio.google.com/api-reference/live#AudioTranscriptionConfig) can assist transcription but does not enforce response language or prove that the model understood the audio correctly. Output transcription remains unhinted, so an unintended output-language switch is not deliberately masked. No output `languageCode` restriction is sent, and the separate Azure STT/OpenAI transcription settings remain unchanged.
 
 **Azure Speech Mode:**
 - **Speech Language**, shown under Azure Speech Settings, controls only Azure STT and directly affects what text is sent to the model.
@@ -1776,10 +1776,10 @@ app/src/
 
 ### Common Issues
 
-#### Gemini 3.1 Live disconnects during a long conversation
+#### Gemini 4 or 3.1 Live disconnects during a long conversation
 Muting stops microphone capture and idle reminders; it does not disable touch or perception rules. If Gemini repeatedly closes a quiet connection for inactivity without issuing a new checkpoint, the app can reconnect with the last accepted handle while the resumed connection has received no new client input. Chat events arriving during that handshake wait for setup. No synthetic audio is sent to keep the connection open.
 
-Context window compression (enabled by default) and WebSocket lifetime are independent. For Gemini 3.1 Live the app requests session resumption and keeps the latest usable server checkpoint in memory. On a server rotation or transient transport loss it makes one attempt to resume the same conversation, without replaying audio or tool calls. Audio and context since the last checkpoint may be lost. Without a usable checkpoint, with an outstanding tool call, or if Google refuses the resume, the app reports the disconnect instead of silently starting an empty conversation. Starting a new chat or deliberately disconnecting discards the checkpoint. See [Google's Live session management guide](https://aistudio.google.com/docs/live-api/session-management).
+Context window compression (enabled by default) and WebSocket lifetime are independent. For Gemini 4 Live and 3.1 Live the app requests session resumption and keeps the latest usable server checkpoint in memory. On a server rotation or transient transport loss it makes one attempt to resume the same conversation, without replaying audio or tool calls. Audio and context since the last checkpoint may be lost. Without a usable checkpoint, with an outstanding tool call, or if Google refuses the resume, the app reports the disconnect instead of silently starting an empty conversation. Starting a new chat or deliberately disconnecting discards the checkpoint. See [Google's Live session management guide](https://aistudio.google.com/docs/live-api/session-management).
 
 #### Pepper tablet date resets after power-off
 - Some Pepper tablets reset to 2010 after being powered off. Incorrect dates can also break TLS connections to AI services.
