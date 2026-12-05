@@ -94,6 +94,22 @@ class SessionSetupTest {
         assertEquals(listOf(true to null), f.callbacks)
     }
 
+    @Test fun `Gemini 4 defers camera changes during setup and does not restore disabled tools`() {
+        val f = Fixture(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(f.settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        whenever(f.settings.googleThinkingLevel).thenReturn("minimal")
+        f.setup()
+        f.manager.setCameraStreaming(true)
+        assertEquals(1, f.messages.size)
+        f.manager.onGoogleSetupComplete()
+        assertTrue(f.manager.useStreamForVision())
+        assertEquals(2, f.messages.size)
+        f.manager.setCameraStreaming(false)
+        assertFalse(f.manager.useStreamForVision())
+        assertEquals(0, f.messages.last().getJSONObject("contextUpdate")
+            .getJSONObject("tools").getJSONArray("tools").length())
+    }
+
     @Test fun `disabling the idle timeout omits it from server VAD configuration`() {
         for (timeout in listOf(9000, null)) {
             val f = Fixture()

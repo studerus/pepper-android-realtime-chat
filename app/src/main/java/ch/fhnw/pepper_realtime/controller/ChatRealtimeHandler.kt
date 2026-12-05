@@ -457,7 +457,7 @@ class ChatRealtimeHandler(
             launchTool(operation, toolName, args) { toolResult ->
                 session.completeCall(callId)
                 // Keep image bytes out of the chat history; attach them only to the tool response.
-                val imageResult = if (toolName == "analyze_vision") {
+                val imageResult = if (toolName == "analyze_vision" || toolName == "look_at_position") {
                     try {
                         JSONObject(toolResult).takeIf { it.optString("status") == "tool_response_image" }
                     } catch (_: Exception) { null }
@@ -505,7 +505,14 @@ class ChatRealtimeHandler(
         operation.launchIn(applicationScope, ioDispatcher) {
             try {
                 // execute() is synchronous: cancellation must also interrupt blocking waits/runBlocking.
-                val result = runInterruptible { toolRegistry.executeTool(name, args, context) }
+                val result = runInterruptible {
+                    // A call from before the camera context update can still be in flight.
+                    if (name == "analyze_vision" && sessionManager.useStreamForVision()) {
+                        JSONObject().put("status", "live_camera_active")
+                            .put("description", "Use the incoming live video frames to answer the user's question directly. No separate photo was taken.")
+                            .toString()
+                    } else toolRegistry.executeTool(name, args, context)
+                }
                 operation.runIfActive { onResult(result) }
             } catch (_: CancellationException) {
                 // A cancelled call has no result in this or any subsequent session.

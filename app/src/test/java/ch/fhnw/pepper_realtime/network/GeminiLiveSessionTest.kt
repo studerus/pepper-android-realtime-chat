@@ -235,6 +235,40 @@ class GeminiLiveSessionTest {
     }
 
     @Test
+    fun `camera toggle replaces and restores session tools without reconnecting or exposing a photo tool`() {
+        whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        whenever(settings.googleThinkingLevel).thenReturn("minimal")
+        whenever(settings.enabledTools).thenReturn(setOf("analyze_vision", "look_at_position", "get_current_datetime"))
+        whenever(settings.googleSearchGrounding).thenReturn(true)
+        setField("toolContext", mock<ToolContext>())
+        setField("toolRegistry", ToolRegistry())
+        val setup = setupPayload()
+        val normal = setup.getJSONArray("tools")
+        assertTrue(normal.toString().contains("analyze_vision"))
+        session.setCameraStreaming(true)
+        session.setCameraStreaming(true)
+        val live = messages.single().getJSONObject("contextUpdate")
+            .getJSONObject("tools").getJSONArray("tools").toString()
+        assertFalse(live.contains("analyze_vision"))
+        assertTrue(live.contains("google_search") && live.contains("get_current_datetime"))
+        assertEquals(ch.fhnw.pepper_realtime.BuildConfig.FLAVOR == "pepper", live.contains("look_at_position"))
+        assertTrue(session.useStreamForVision())
+        // A new setup while streaming must start with the same restrictions.
+        assertEquals(live, setupPayload().getJSONArray("tools").toString())
+        session.setCameraStreaming(false)
+        val restored = messages.last().getJSONObject("contextUpdate")
+        assertTrue(normal.similar(restored.getJSONObject("tools").getJSONArray("tools")))
+        assertTrue(setup.getJSONObject("systemInstruction").similar(restored.getJSONObject("systemInstruction")))
+        assertFalse(session.useStreamForVision())
+        whenever(settings.model).thenReturn(GEMINI_38_LIVE_MODEL)
+        setupPayload()
+        messages.clear()
+        session.setCameraStreaming(true)
+        assertTrue(messages.isEmpty())
+        assertFalse(session.useStreamForVision())
+    }
+
+    @Test
     fun `Gemini 4 context can be updated without requesting speech`() {
         whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
         for (speak in listOf(false, true)) {

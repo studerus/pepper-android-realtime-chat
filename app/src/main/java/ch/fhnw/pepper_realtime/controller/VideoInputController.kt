@@ -21,6 +21,9 @@ interface VideoInputController {
     /** Current preview frame for UI display */
     val currentFrame: StateFlow<Bitmap?>
 
+    /** Pepper only: await a JPEG whose capture starts after this request. */
+    suspend fun awaitNextGazeFrame(): String? = null
+
     /**
      * Start continuous video streaming at 1 FPS.
      * @return true if streaming started successfully

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import ch.fhnw.pepper_realtime.R
 import ch.fhnw.pepper_realtime.service.VisionService
+import ch.fhnw.pepper_realtime.service.StandaloneCameraAccess
 import ch.fhnw.pepper_realtime.tools.Tool
 import ch.fhnw.pepper_realtime.tools.ToolContext
 import kotlinx.coroutines.CancellationException
@@ -52,7 +53,9 @@ class AnalyzeVisionTool internal constructor(
         Log.i("AnalyzeVisionTool[Standalone]", "Analyzing vision with Android camera, prompt: ${if (prompt.isEmpty()) "(default analysis)" else prompt}")
 
         return try {
-            newService(requireNotNull(context.activity)).use { analyze(it, prompt, context) }
+            val lease = StandaloneCameraAccess.tryAcquire()
+                ?: return JSONObject().put("error", "Camera already in use. If live video is on, answer from the stream instead.").toString()
+            lease.use { newService(requireNotNull(context.activity)).use { analyze(it, prompt, context) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

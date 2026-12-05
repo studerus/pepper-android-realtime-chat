@@ -25,10 +25,11 @@ class ChatToolLifetimeTest {
         val callContext = mock<ToolContext>()
         val viewModel = mock<ChatViewModel>()
         val network = mock<RealtimeSessionManager>()
+        val settings = mock<SettingsRepository>()
         val controller = mock<ChatSessionController>()
         val ui = mutableListOf<() -> Unit>()
         val handler = ChatRealtimeHandler(viewModel, mock<AudioPlayer>(), null, dispatcher, scope,
-            tools, context, network, mock<SettingsRepository>(), registry) { ui.add(it) }
+            tools, context, network, settings, registry) { ui.add(it) }
         init {
             whenever(context.forOperation(any())).thenReturn(callContext)
             handler.sessionController = controller
@@ -77,6 +78,31 @@ class ChatToolLifetimeTest {
         runCurrent()
         verify(f.tools, never()).executeTool(any(), any(), any())
         verify(f.network, never()).sendGoogleToolResult(any(), any(), any(), anyOrNull(), anyOrNull())
+    }
+
+    @Test fun `stale Google photo call with a look target never executes while streaming`() = runTest {
+        val f = Fixture(this, StandardTestDispatcher(testScheduler))
+        whenever(f.settings.model).thenReturn(ch.fhnw.pepper_realtime.network.GEMINI_4_LIVE_MODEL)
+        f.handler.onGoogleToolCall(listOf(GoogleLiveEvents.FunctionCall("call", "analyze_vision",
+            mapOf("look_at" to mapOf("x" to 1, "y" to 0, "z" to 0)))))
+        whenever(f.network.useStreamForVision()).thenReturn(true)
+        runCurrent()
+        verify(f.tools, never()).executeTool(any(), any(), any())
+        verify(f.network).sendGoogleToolResult(eq("call"), eq("analyze_vision"),
+            argThat { contains("live_camera_active") }, isNull(), isNull())
+    }
+
+    @Test fun `Google look result attaches the stream JPEG only to its own tool response`() = runTest {
+        val f = Fixture(this, StandardTestDispatcher(testScheduler))
+        whenever(f.tools.executeTool(any(), any(), any())).thenReturn(
+            """{"status":"tool_response_image","base64":"aW1hZ2U=","mimeType":"image/jpeg"}""")
+        f.handler.onGoogleToolCall(listOf(GoogleLiveEvents.FunctionCall("gaze", "look_at_position")))
+        runCurrent()
+        val metadata = argumentCaptor<String>()
+        val parts = argumentCaptor<org.json.JSONArray>()
+        verify(f.network).sendGoogleToolResult(eq("gaze"), eq("look_at_position"), metadata.capture(), isNull(), parts.capture())
+        assertFalse(metadata.firstValue.contains("aW1hZ2U="))
+        assertEquals("aW1hZ2U=", parts.firstValue.getJSONObject(0).getJSONObject("inlineData").getString("data"))
     }
 
     @Test fun `noncooperative old tool cannot send a result after reconnection`() = runBlocking {

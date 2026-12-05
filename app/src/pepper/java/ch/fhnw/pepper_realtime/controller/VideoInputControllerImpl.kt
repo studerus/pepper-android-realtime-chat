@@ -54,6 +54,15 @@ class VideoInputControllerImpl @Inject constructor(
     // Streaming loop
     private var streamingJob: Job? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gazeFrames = GazeFrameRequests()
+
+    override suspend fun awaitNextGazeFrame(): String? = gazeFrames.awaitNext(5000)
+
+    private fun setStreaming(active: Boolean) {
+        gazeFrames.setActive(active)
+        sessionManager.setCameraStreaming(active)
+        _isStreaming.value = active
+    }
 
     override fun startStreaming(): Boolean {
         if (_isStreaming.value) {
@@ -85,7 +94,7 @@ class VideoInputControllerImpl @Inject constructor(
         Log.i(TAG, "Starting video streaming at 1 FPS using Pepper's head camera")
 
         // Set streaming state and start the loop (TakePicture will be built on IO thread)
-        _isStreaming.value = true
+        setStreaming(true)
         startStreamingLoop()
         return true
     }
@@ -100,9 +109,11 @@ class VideoInputControllerImpl @Inject constructor(
                     TakePictureBuilder.with(qiContext).build()
                 }
                 Log.d(TAG, "TakePicture action built successfully")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to build TakePicture action", e)
-                _isStreaming.value = false
+                setStreaming(false)
                 return@launch
             }
             
@@ -128,6 +139,7 @@ class VideoInputControllerImpl @Inject constructor(
 
         try {
             // Take picture synchronously (we're already on IO dispatcher)
+            val requests = gazeFrames.beginningCapture()
             val timestampedImageHandle = withContext(Dispatchers.IO) {
                 action.run()
             }
@@ -154,6 +166,8 @@ class VideoInputControllerImpl @Inject constructor(
 
             // Base64 encode
             val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+            // A directed frame travels as the tool response instead of a duplicate video message.
+            if (gazeFrames.deliver(requests, base64)) return
 
             // Send to Gemini Live API
             val sent = sessionManager.sendGoogleMediaFrame(base64, "image/jpeg")
@@ -210,7 +224,7 @@ class VideoInputControllerImpl @Inject constructor(
         if (!_isStreaming.value) return
 
         Log.i(TAG, "Stopping video streaming")
-        _isStreaming.value = false
+        setStreaming(false)
 
         // Cancel streaming job
         streamingJob?.cancel()

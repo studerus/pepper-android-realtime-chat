@@ -11,6 +11,9 @@ import ch.fhnw.pepper_realtime.tools.Tool
 import ch.fhnw.pepper_realtime.tools.ToolContext
 import ch.fhnw.pepper_realtime.tools.startRobotAction
 import ch.fhnw.pepper_realtime.service.DirectedVisionCapture
+import ch.fhnw.pepper_realtime.ui.ChatActivity
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -120,6 +123,9 @@ class LookAtPositionTool : Tool {
             // Get QiSDK services
             val qiContext = context.qiContext as QiContext
             val targetFrame = DirectedVisionCapture.targetFrame(qiContext, x, y, z)
+            val stream = (context.activity as? ChatActivity)?.takeIf {
+                it.sessionManager.useStreamForVision()
+            }?.videoInputController
 
             // Create LookAt action with movement policy
             val lookAt = LookAtBuilder.with(qiContext)
@@ -187,19 +193,32 @@ class LookAtPositionTool : Tool {
 
             // Wait for LookAt to START (with timeout)
             if (startedLatch.await(5, TimeUnit.SECONDS)) {
-                // Wait for head to physically move to target position
-                // The wait time is proportional to the movement magnitude
-                // We sleep here in the tool thread instead of the listener callback to avoid blocking QiSDK threads
-                Log.i(TAG, "LookAt started - waiting ${alignmentWaitMs}ms for head alignment")
-                try {
+                val result = JSONObject(finalResult.get())
+                if (result.has("error")) return result.toString()
+                if (stream != null) {
+                    try {
+                        runBlocking {
+                            val note = withTimeout(10_000) {
+                                DirectedVisionCapture.waitForCaptureReady(qiContext, targetFrame, lookAtFuture)
+                            }
+                            context.ensureActive()
+                            val jpeg = stream.awaitNextGazeFrame()
+                                ?: error("Stream stopped or no new frame arrived after the movement.")
+                            check(!lookAtFuture.isDone) { "Gaze interrupted during capture; frame discarded." }
+                            result.put("status", "tool_response_image")
+                                .put("description", note ?: "Describe the attached live frame from the requested viewpoint.")
+                                .put("base64", jpeg).put("mimeType", "image/jpeg")
+                                .remove("alignment_wait_ms")
+                            result.remove("message")
+                        }
+                    } catch (e: Exception) {
+                        lookAtFuture.requestCancellation()
+                        throw e
+                    }
+                } else {
+                    // Without a stream there is no camera frame to synchronize with.
                     Thread.sleep(alignmentWaitMs)
-                } catch (e: InterruptedException) {
-                    Log.w(TAG, "Alignment wait interrupted", e)
-                    Thread.currentThread().interrupt()
-                    throw e
                 }
-                
-                Log.i(TAG, "Head alignment complete - returning success")
 
                 // LookAt has started successfully and aligned, now schedule auto-cancel
                 context.ensureActive()
@@ -216,7 +235,7 @@ class LookAtPositionTool : Tool {
                 }, (duration * 1000).toLong()) }
                 lookAtFuture.thenConsume { cancelTimer.cancel(); timerRegistration.close() }
 
-                finalResult.get()
+                result.toString()
             } else {
                 // Cancel the action if startup timeout
                 lookAtFuture.requestCancellation()

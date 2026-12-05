@@ -82,7 +82,7 @@ internal object DirectedVisionCapture {
         }
     }
 
-    private suspend fun waitForCaptureReady(context: QiContext, frame: Frame, gaze: Future<Void>, readiness: VisionCaptureReadiness): String? {
+    internal suspend fun waitForCaptureReady(context: QiContext, frame: Frame, gaze: Future<Void>, readiness: VisionCaptureReadiness = VisionCaptureReadiness()): String? {
         val gazeFrame = context.actuation.gazeFrame()
         var lastLogAt = 0L
         while (true) {

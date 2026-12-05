@@ -3,6 +3,7 @@ package ch.fhnw.pepper_realtime.tools.vision
 import android.app.Activity
 import kotlinx.coroutines.CancellationException
 import ch.fhnw.pepper_realtime.service.VisionService
+import ch.fhnw.pepper_realtime.service.StandaloneCameraAccess
 import ch.fhnw.pepper_realtime.tools.OperationScope
 import ch.fhnw.pepper_realtime.tools.ToolContext
 import org.json.JSONObject
@@ -26,6 +27,14 @@ class StandaloneVisionLifetimeTest {
     }
 
     @Test fun `success closes camera`() {
+        assertTrue(runPhoto { it.onResult("""{"ok":true}""") }.getBoolean("ok"))
+    }
+    @Test fun `a stream lease prevents even constructing a second camera service`() {
+        val tool = AnalyzeVisionTool({ error("Must not open camera while streaming") }, 0)
+        checkNotNull(StandaloneCameraAccess.tryAcquire()).use {
+            val result = JSONObject(tool.execute(JSONObject(), context))
+            assertTrue(result.getString("error").contains("already in use"))
+        }
         assertTrue(runPhoto { it.onResult("""{"ok":true}""") }.getBoolean("ok"))
     }
     @Test fun `camera error closes camera`() {

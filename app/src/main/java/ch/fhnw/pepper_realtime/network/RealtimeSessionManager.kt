@@ -84,6 +84,9 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
     private var updateAfterSetup = false
     private var resumeSetupHandle: String? = null
     @Volatile private var gemini4ThinkingLevel: String? = null
+    private var cameraContext: GeminiCameraContext? = null
+    private var cameraStreaming = false
+    private var configuredCameraStreaming = false
     @Volatile var hasSentConversationInput = false
         private set
 
@@ -162,6 +165,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
             pendingSetup = null
             if (error == null) {
                 connectionState = ConnectionState.CONNECTED
+                syncCameraContext()
                 if (updateAfterSetup) {
                     updateAfterSetup = false
                     updateSession()
@@ -183,6 +187,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         pendingSetup = null
         connectionConfigCallback = null
         resumeSetupHandle = null
+        cameraContext = null
         updateAfterSetup = false
         return webSocket.also { webSocket = null }
     }
@@ -766,8 +771,13 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         // Tools (using Google's format: google_search and/or functionDeclarations)
         val enabledTools = settings.enabledTools
         val googleTools = buildGoogleToolsDefinition(enabledTools, level)
-        if (googleTools.length() > 0) {
-            setup.put("tools", googleTools)
+        cameraContext = if (isGemini4) GeminiCameraContext.create(systemPrompt, googleTools,
+            ch.fhnw.pepper_realtime.BuildConfig.FLAVOR == "pepper") else null
+        configuredCameraStreaming = cameraStreaming
+        val activeTools = cameraContext?.tools(cameraStreaming) ?: googleTools
+        if (activeTools.length() > 0) setup.put("tools", activeTools)
+        if (cameraStreaming) {
+            cameraContext?.let { setup.put("systemInstruction", it.instruction(true)) }
         }
 
         payload.put("setup", setup)
@@ -848,6 +858,22 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
         Log.d(TAG, "Built Google tools: ${if (settingsRepository?.googleSearchGrounding == true) "google_search + " else ""}${functionDeclarations.length()} function declarations")
         return toolsArray
+    }
+
+    fun setCameraStreaming(active: Boolean) = synchronized(connectionLock) {
+        cameraStreaming = active
+        syncCameraContext()
+    }
+
+    // Reconcile once after setup as well: the camera can change during the handshake.
+    private fun syncCameraContext() {
+        val context = cameraContext ?: return
+        if (isConnected && configuredCameraStreaming != cameraStreaming &&
+            send(context.update(cameraStreaming).toString())) configuredCameraStreaming = cameraStreaming
+    }
+
+    fun useStreamForVision(): Boolean = synchronized(connectionLock) {
+        cameraStreaming && cameraContext != null
     }
 
     fun send(text: String): Boolean = synchronized(connectionLock) {

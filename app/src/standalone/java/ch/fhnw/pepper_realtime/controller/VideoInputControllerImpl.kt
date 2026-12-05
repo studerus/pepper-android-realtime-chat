@@ -12,11 +12,13 @@ import android.hardware.camera2.*
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import ch.fhnw.pepper_realtime.network.RealtimeSessionManager
+import ch.fhnw.pepper_realtime.service.StandaloneCameraAccess
 import dagger.hilt.android.qualifiers.ActivityContext
 import dagger.hilt.android.scopes.ActivityScoped
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,10 +55,12 @@ class VideoInputControllerImpl @Inject constructor(
 
     // Camera resources
     private var cameraDevice: CameraDevice? = null
+    private var cameraLease: java.io.Closeable? = null
     private var captureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
     private var cameraThread: HandlerThread? = null
-    private var cameraHandler: Handler? = null
+    @Volatile private var cameraHandler: Handler? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var dummySurfaceTexture: SurfaceTexture? = null
     private var dummySurface: Surface? = null
 
@@ -88,15 +92,22 @@ class VideoInputControllerImpl @Inject constructor(
             return false
         }
 
+        cameraLease = StandaloneCameraAccess.tryAcquire() ?: return false
         Log.i(TAG, "Starting video streaming at 1 FPS")
 
-        // Start camera background thread
-        cameraThread = HandlerThread("VideoStreamThread").also {
-            it.start()
-            cameraHandler = Handler(it.looper)
-        }
-
-        return openCamera()
+        // Reserve the camera for streaming before asynchronous Camera2 setup.
+        sessionManager.setCameraStreaming(true)
+        _isStreaming.value = true
+        return try {
+            cameraThread = HandlerThread("VideoStreamThread").also {
+                it.start()
+                cameraHandler = Handler(it.looper)
+            }
+            openCamera()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start camera stream", e)
+            false
+        }.also { if (!it) stopStreaming() }
     }
 
     /**
@@ -127,6 +138,9 @@ class VideoInputControllerImpl @Inject constructor(
 
         // Clear preview frame
         _currentFrame.value = null
+        sessionManager.setCameraStreaming(false)
+        cameraLease?.close()
+        cameraLease = null
     }
 
     /**
@@ -143,6 +157,7 @@ class VideoInputControllerImpl @Inject constructor(
     }
 
     private fun openCamera(): Boolean {
+        val owner = cameraHandler ?: return false
         try {
             val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
 
@@ -181,22 +196,21 @@ class VideoInputControllerImpl @Inject constructor(
             // Open camera
             cameraManager.openCamera(frontCameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    if (!_isStreaming.value || cameraHandler !== owner) { camera.close(); return }
                     cameraDevice = camera
                     Log.i(TAG, "Front camera opened for streaming")
-                    createCaptureSession()
+                    createCaptureSession(owner)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
-                    cameraDevice = null
-                    _isStreaming.value = false
+                    stopFailedStream(owner)
                     Log.w(TAG, "Camera disconnected")
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    cameraDevice = null
-                    _isStreaming.value = false
+                    stopFailedStream(owner)
                     Log.e(TAG, "Camera error: $error")
                 }
             }, cameraHandler)
@@ -212,8 +226,12 @@ class VideoInputControllerImpl @Inject constructor(
         }
     }
 
+    private fun stopFailedStream(owner: Handler) {
+        mainHandler.post { if (cameraHandler === owner) stopStreaming() }
+    }
+
     @Suppress("DEPRECATION")
-    private fun createCaptureSession() {
+    private fun createCaptureSession(owner: Handler) {
         val device = cameraDevice ?: return
         val reader = imageReader ?: return
         val previewSurface = dummySurface ?: return
@@ -223,21 +241,22 @@ class VideoInputControllerImpl @Inject constructor(
                 listOf(reader.surface, previewSurface),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
+                        if (!_isStreaming.value || cameraHandler !== owner) { session.close(); return }
                         captureSession = session
-                        _isStreaming.value = true
                         Log.i(TAG, "Capture session configured, starting frame loop")
                         startFrameLoop()
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
                         Log.e(TAG, "Capture session configuration failed")
-                        cleanupCamera()
+                        stopFailedStream(owner)
                     }
                 },
                 cameraHandler
             )
         } catch (e: CameraAccessException) {
             Log.e(TAG, "Failed to create capture session", e)
+            stopFailedStream(owner)
         }
     }
 
