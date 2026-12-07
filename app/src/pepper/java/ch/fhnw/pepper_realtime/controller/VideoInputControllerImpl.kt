@@ -3,13 +3,13 @@ package ch.fhnw.pepper_realtime.controller
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import ch.fhnw.pepper_realtime.network.RealtimeSessionManager
 import ch.fhnw.pepper_realtime.ui.ChatActivity
 import com.aldebaran.qi.sdk.QiContext
 import com.aldebaran.qi.sdk.`object`.camera.TakePicture
-import com.aldebaran.qi.sdk.`object`.image.TimestampedImageHandle
 import com.aldebaran.qi.sdk.builder.TakePictureBuilder
 import dagger.hilt.android.qualifiers.ActivityContext
 import dagger.hilt.android.scopes.ActivityScoped
@@ -36,8 +36,6 @@ class VideoInputControllerImpl @Inject constructor(
 
     companion object {
         private const val TAG = "VideoInputController[Pepper]"
-        private const val FRAME_INTERVAL_MS = 1000L // 1 FPS
-        private const val TARGET_SIZE = 512 // Max dimension for token efficiency
         private const val JPEG_QUALITY = 70
     }
 
@@ -46,10 +44,6 @@ class VideoInputControllerImpl @Inject constructor(
 
     private val _currentFrame = MutableStateFlow<Bitmap?>(null)
     override val currentFrame: StateFlow<Bitmap?> = _currentFrame.asStateFlow()
-
-    // QiSDK resources
-    private var qiContext: QiContext? = null
-    private var takePictureAction: TakePicture? = null
 
     // Streaming loop
     private var streamingJob: Job? = null
@@ -83,8 +77,6 @@ class VideoInputControllerImpl @Inject constructor(
             return false
         }
 
-        qiContext = robotContext as QiContext
-
         // Check WebSocket connection
         if (!sessionManager.isConnected) {
             Log.e(TAG, "WebSocket not connected")
@@ -95,31 +87,30 @@ class VideoInputControllerImpl @Inject constructor(
 
         // Set streaming state and start the loop (TakePicture will be built on IO thread)
         setStreaming(true)
-        startStreamingLoop()
+        startStreamingLoop(robotContext as QiContext)
         return true
     }
 
-    private fun startStreamingLoop() {
+    private fun startStreamingLoop(qiContext: QiContext) {
         streamingJob = serviceScope.launch {
             Log.i(TAG, "Streaming loop started")
             
             // Build TakePicture action on IO thread to avoid NetworkOnMainThreadException
-            try {
-                takePictureAction = withContext(Dispatchers.IO) {
-                    TakePictureBuilder.with(qiContext).build()
-                }
-                Log.d(TAG, "TakePicture action built successfully")
+            val action = try {
+                TakePictureBuilder.with(qiContext).build()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 Log.e(TAG, "Failed to build TakePicture action", e)
                 setStreaming(false)
                 return@launch
             }
             
             while (isActive && _isStreaming.value) {
+                val start = SystemClock.elapsedRealtime()
                 try {
-                    captureAndSendFrame()
+                    captureAndSendFrame(action, start)
                 } catch (e: CancellationException) {
                     Log.d(TAG, "Streaming loop cancelled")
                     break
@@ -127,77 +118,51 @@ class VideoInputControllerImpl @Inject constructor(
                     Log.e(TAG, "Error in streaming loop", e)
                 }
                 
-                delay(FRAME_INTERVAL_MS)
+                delay(PepperStreamFrame.delayAfter(SystemClock.elapsedRealtime() - start))
             }
             
             Log.i(TAG, "Streaming loop ended")
         }
     }
 
-    private suspend fun captureAndSendFrame() {
-        val action = takePictureAction ?: return
+    private suspend fun captureAndSendFrame(action: TakePicture, start: Long) {
+        val requests = gazeFrames.beginningCapture()
+        val handle = action.run()
+        val captured = SystemClock.elapsedRealtime()
+        currentCoroutineContext().ensureActive()
+        val buffer = handle.image.value.data
+        buffer.rewind()
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+        val copied = SystemClock.elapsedRealtime()
 
-        try {
-            // Take picture synchronously (we're already on IO dispatcher)
-            val requests = gazeFrames.beginningCapture()
-            val timestampedImageHandle = withContext(Dispatchers.IO) {
-                action.run()
-            }
-
-            // Convert to bitmap
-            val bitmap = convertToBitmap(timestampedImageHandle)
-            if (bitmap == null) {
-                Log.w(TAG, "Failed to convert camera image to bitmap")
-                return
-            }
-
-            // Optimize for token efficiency
-            val optimizedBitmap = optimizeBitmap(bitmap, TARGET_SIZE)
-
-            // Update preview frame
-            _currentFrame.value = optimizedBitmap
-
-            // Compress to JPEG
-            val jpegBytes: ByteArray
-            ByteArrayOutputStream().use { baos ->
-                optimizedBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, baos)
-                jpegBytes = baos.toByteArray()
-            }
-
-            // Base64 encode
-            val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-            // A directed frame travels as the tool response instead of a duplicate video message.
-            if (gazeFrames.deliver(requests, base64)) return
-
-            // Send to Gemini Live API
-            val sent = sessionManager.sendGoogleMediaFrame(base64, "image/jpeg")
-            if (sent) {
-                Log.d(TAG, "Video frame sent (${jpegBytes.size} bytes)")
-            } else {
-                Log.w(TAG, "Failed to send video frame")
-            }
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Error capturing frame", e)
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        options.inSampleSize = PepperStreamFrame.sampleSize(options.outWidth, options.outHeight)
+        options.inJustDecodeBounds = false
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (bitmap == null) {
+            Log.w(TAG, "Could not decode camera frame")
+            return
         }
-    }
-
-    /**
-     * Convert TimestampedImageHandle to Bitmap (same logic as VisionService)
-     */
-    private fun convertToBitmap(timestampedImageHandle: TimestampedImageHandle): Bitmap? {
-        return try {
-            val encodedImageHandle = timestampedImageHandle.image
-            val encodedImage = encodedImageHandle.value
-            val buffer = encodedImage.data
-            buffer.rewind()
-            val pictureBufferArray = ByteArray(buffer.remaining())
-            buffer.get(pictureBufferArray)
-            BitmapFactory.decodeByteArray(pictureBufferArray, 0, pictureBufferArray.size)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error converting TimestampedImageHandle to Bitmap", e)
-            null
+        val decoded = SystemClock.elapsedRealtime()
+        val optimized = optimizeBitmap(bitmap, PepperStreamFrame.MAX_DIMENSION)
+        val jpeg = ByteArrayOutputStream().use { output ->
+            check(optimized.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output))
+            output.toByteArray()
         }
+        val base64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+        currentCoroutineContext().ensureActive()
+        _currentFrame.value = optimized
+        val route = when {
+            gazeFrames.deliver(requests, base64) -> "gaze"
+            sessionManager.sendGoogleMediaFrame(base64, "image/jpeg") -> "video"
+            else -> "not_sent"
+        }
+        val end = SystemClock.elapsedRealtime()
+        Log.d("VideoTiming", "start_ms=$start capture_ms=${captured - start} copy_ms=${copied - captured} " +
+            "decode_ms=${decoded - copied} prepare_send_ms=${end - decoded} total_ms=${end - start} " +
+            "sample=${options.inSampleSize} output=${optimized.width}x${optimized.height} route=$route")
     }
 
     /**
@@ -229,10 +194,6 @@ class VideoInputControllerImpl @Inject constructor(
         // Cancel streaming job
         streamingJob?.cancel()
         streamingJob = null
-
-        // Clear resources
-        takePictureAction = null
-        qiContext = null
 
         // Clear preview frame
         _currentFrame.value = null
