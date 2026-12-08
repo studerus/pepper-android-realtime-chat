@@ -21,6 +21,9 @@ class ApproachHumanTool : Tool {
 
     override fun getName(): String = "approach_human"
 
+    // Suppress duplicate confirmation if the model already announced approaching before calling the tool
+    override val skipResponseIfAnnounced: Boolean = true
+
     override fun getDefinition(): JSONObject {
         return JSONObject().apply {
             put("type", "function")

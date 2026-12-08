@@ -19,6 +19,12 @@ class DashboardManager @Inject constructor() {
     private val _state = MutableStateFlow(DashboardState())
     val state: StateFlow<DashboardState> = _state.asStateFlow()
 
+    // Cached perception data while dashboard is closed so we don't trigger
+    // unnecessary Compose recompositions on every WebSocket update.
+    private val cacheLock = Any()
+    private var latestHumans: List<PerceptionData.HumanInfo> = emptyList()
+    private var latestTimestamp: String = ""
+
     // Callback for refreshing face list when dashboard opens
     private var onDashboardOpened: (() -> Unit)? = null
 
@@ -31,7 +37,8 @@ class DashboardManager @Inject constructor() {
     }
 
     fun showDashboard() {
-        _state.update { it.copy(isVisible = true, isMonitoring = true) }
+        val (humans, timestamp) = synchronized(cacheLock) { latestHumans to latestTimestamp }
+        _state.update { it.copy(isVisible = true, isMonitoring = true, humans = humans, lastUpdate = timestamp) }
         onDashboardOpened?.invoke()
     }
 
@@ -41,17 +48,30 @@ class DashboardManager @Inject constructor() {
 
     fun toggleDashboard() {
         val willBeVisible = !_state.value.isVisible
-        _state.update { it.copy(isVisible = willBeVisible, isMonitoring = willBeVisible) }
         if (willBeVisible) {
+            val (humans, timestamp) = synchronized(cacheLock) { latestHumans to latestTimestamp }
+            _state.update { it.copy(isVisible = true, isMonitoring = true, humans = humans, lastUpdate = timestamp) }
             onDashboardOpened?.invoke()
+        } else {
+            _state.update { it.copy(isVisible = false, isMonitoring = false) }
         }
     }
 
     fun updateDashboardHumans(humans: List<PerceptionData.HumanInfo>, timestamp: String) {
-        _state.update { it.copy(humans = humans, lastUpdate = timestamp) }
+        synchronized(cacheLock) {
+            latestHumans = humans
+            latestTimestamp = timestamp
+        }
+        if (_state.value.isVisible) {
+            _state.update { it.copy(humans = humans, lastUpdate = timestamp) }
+        }
     }
 
     fun resetDashboard() {
+        synchronized(cacheLock) {
+            latestHumans = emptyList()
+            latestTimestamp = ""
+        }
         _state.value = DashboardState()
     }
 }

@@ -21,6 +21,9 @@ class MovePepperTool : Tool {
 
     override fun getName(): String = "move_pepper"
 
+    // Suppress duplicate confirmation if the model already announced the movement before calling the tool
+    override val skipResponseIfAnnounced: Boolean = true
+
     override fun getDefinition(): JSONObject {
         return JSONObject().apply {
             put("type", "function")
@@ -137,7 +140,7 @@ class MovePepperTool : Tool {
                 Locale.US,
                 "IMPORTANT: Movement has JUST STARTED and is currently in progress. Pepper is moving %s but has NOT YET arrived at the destination. " +
                         "Do NOT tell the user you have completed the movement or arrived yet. You will receive a separate [MOVEMENT COMPLETED] update " +
-                        "when the movement is actually finished. Until then, you can acknowledge that the movement has started.",
+                        "when the movement is actually finished. If you have not already informed the user, briefly acknowledge that the movement has started; do not repeat yourself if you already announced it.",
                 buildMovementDescription(distanceForward, distanceSideways)
             ))
         }.toString()

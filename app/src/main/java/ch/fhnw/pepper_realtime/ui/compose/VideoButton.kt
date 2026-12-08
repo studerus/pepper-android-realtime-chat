@@ -20,12 +20,13 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ch.fhnw.pepper_realtime.R
@@ -117,17 +118,12 @@ fun VideoButton(
         label = "video_border_color"
     )
 
-    // Pulsing animation for active streaming state
-    val infiniteTransition = rememberInfiniteTransition(label = "video_pulse")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "video_pulse_alpha"
-    )
+    // Only run the pulsing transition while actively streaming; avoid an idle 60fps frame loop
+    val pulseAlphaState = if (visualState == VideoVisualState.ACTIVE) {
+        rememberActiveVideoPulseAlpha()
+    } else {
+        null
+    }
 
     val icon = if (isStreaming) Icons.Default.Videocam else Icons.Default.VideocamOff
 
@@ -140,14 +136,11 @@ fun VideoButton(
     Box(
         modifier = modifier
             .size(60.dp) // Match MicrophoneButton size
-            .shadow(8.dp, CircleShape)
+            .graphicsLayer {
+                alpha = pulseAlphaState?.value ?: 1f
+            }
             .clip(CircleShape)
-            .background(
-                if (visualState == VideoVisualState.ACTIVE)
-                    backgroundColor.copy(alpha = pulseAlpha)
-                else
-                    backgroundColor
-            )
+            .background(backgroundColor)
             .border(2.dp, borderColor, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -167,5 +160,19 @@ fun VideoButton(
             )
         }
     }
+}
+
+@Composable
+private fun rememberActiveVideoPulseAlpha(): State<Float> {
+    val infiniteTransition = rememberInfiniteTransition(label = "video_pulse")
+    return infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(800, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "video_pulse_alpha"
+    )
 }
 

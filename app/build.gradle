@@ -60,6 +60,11 @@ android {
             dimension "mode"
             applicationIdSuffix ".pepper"
             versionNameSuffix "-pepper"
+            // Pepper tablet (LPT_200AR / MT8127) is 32-bit ARMv7 only.
+            // Packaging only armeabi-v7a cuts unused native SDK binaries from the APK.
+            ndk {
+                abiFilters "armeabi-v7a"
+            }
         }
         standalone {
             dimension "mode"
@@ -70,7 +75,8 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

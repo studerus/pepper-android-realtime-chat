@@ -25,6 +25,93 @@ import ch.fhnw.pepper_realtime.tools.ToolRegistry
 import ch.fhnw.pepper_realtime.ui.compose.ChatTheme
 import ch.fhnw.pepper_realtime.ui.settings.SettingsViewModel
 
+private val OPEN_AI_MODELS = listOf(
+    "gpt-realtime-2.1",
+    "gpt-realtime-2.1-mini",
+    "gpt-realtime-2",
+    "gpt-realtime-1.5",
+    "gpt-realtime",
+    "gpt-realtime-mini",
+    "gpt-4o-realtime-preview",
+    "gpt-4o-mini-realtime-preview"
+)
+
+private val XAI_MODELS = listOf(
+    XAI_VOICE_3_MODEL,
+    XAI_THINK_FAST_2_MODEL,
+    XAI_THINK_FAST_1_MODEL,
+    XAI_FAST_MODEL
+)
+
+// Google Live API requires models/ prefix for BidiGenerateContent
+private val GOOGLE_MODELS = listOf(
+    GEMINI_4_LIVE_MODEL,
+    GEMINI_38_LIVE_MODEL,
+    "models/gemini-3.1-flash-live-preview",
+    "models/gemini-2.5-flash-native-audio-preview-12-2025",
+    "models/gemini-2.0-flash-live-001"
+)
+
+private val OPEN_AI_VOICES = linkedMapOf(
+    "alloy" to "Neutral, balanced",
+    "ash" to "Clear, precise",
+    "ballad" to "Melodic, smooth",
+    "cedar" to "Natural, clear",
+    "coral" to "Warm, friendly",
+    "echo" to "Resonant, deep",
+    "marin" to "Natural, clear",
+    "sage" to "Calm, thoughtful",
+    "shimmer" to "Bright, energetic",
+    "verse" to "Versatile, expressive"
+)
+
+private val XAI_VOICES = linkedMapOf(
+    "eve" to "Female",
+    "ara" to "Female",
+    "rex" to "Male",
+    "sal" to "Male",
+    "leo" to "Male"
+)
+
+private val GOOGLE_VOICES = linkedMapOf(
+    "Zephyr" to "Bright",
+    "Puck" to "Upbeat",
+    "Charon" to "Informative",
+    "Kore" to "Firm",
+    "Fenrir" to "Excitable",
+    "Leda" to "Youthful",
+    "Orus" to "Firm",
+    "Aoede" to "Breezy",
+    "Callirrhoe" to "Easy-going",
+    "Autonoe" to "Bright",
+    "Enceladus" to "Breathy",
+    "Iapetus" to "Clear",
+    "Umbriel" to "Easy-going",
+    "Algieba" to "Smooth",
+    "Despina" to "Smooth",
+    "Erinome" to "Clear",
+    "Algenib" to "Gravelly",
+    "Rasalgethi" to "Informative",
+    "Laomedeia" to "Upbeat",
+    "Achernar" to "Soft",
+    "Alnilam" to "Firm",
+    "Schedar" to "Even",
+    "Gacrux" to "Mature",
+    "Pulcherrima" to "Forward",
+    "Achird" to "Friendly",
+    "Zubenelgenubi" to "Casual",
+    "Vindemiatrix" to "Gentle",
+    "Sadachbia" to "Lively",
+    "Sadaltager" to "Knowledgeable",
+    "Sulafat" to "Warm"
+)
+
+private val AUDIO_INPUT_MODES = listOf("Direct Audio", "Azure Speech")
+private val TRANSCRIPTION_MODELS = listOf("whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "gpt-4o-transcribe-diarize")
+private val TURN_DETECTION_TYPES = listOf("Server VAD", "Semantic VAD")
+private val EAGERNESS_LEVELS = listOf("Auto (Medium)", "Low (Max 8s)", "Medium (Max 4s)", "High (Max 2s)")
+private val NOISE_REDUCTION_TYPES = listOf("Off", "Near Field", "Far Field")
+
 /**
  * Main Settings Screen composable that replaces view_settings.xml
  */
@@ -61,102 +148,24 @@ fun SettingsScreen(
     val isGemini38Live = RealtimeApiProvider.isGemini38LiveModel(settings.model)
     val isGemini4Live = RealtimeApiProvider.isGemini4LiveModel(settings.model)
     
-    // Options - dynamic based on provider
-    val openAiModels = listOf(
-        "gpt-realtime-2.1",
-        "gpt-realtime-2.1-mini",
-        "gpt-realtime-2",
-        "gpt-realtime-1.5",
-        "gpt-realtime",
-        "gpt-realtime-mini",
-        "gpt-4o-realtime-preview",
-        "gpt-4o-mini-realtime-preview"
-    )
-    val xaiModels = listOf(
-        XAI_VOICE_3_MODEL,
-        XAI_THINK_FAST_2_MODEL,
-        XAI_THINK_FAST_1_MODEL,
-        XAI_FAST_MODEL
-    )
-    // Google Live API requires models/ prefix for BidiGenerateContent
-    // Include fallback model for debugging
-    val googleModels = listOf(
-        GEMINI_4_LIVE_MODEL,
-        GEMINI_38_LIVE_MODEL,
-        "models/gemini-3.1-flash-live-preview",
-        "models/gemini-2.5-flash-native-audio-preview-12-2025",
-        "models/gemini-2.0-flash-live-001"
-    )
     val models = when {
-        isGoogleProvider -> googleModels
-        isXaiProvider -> xaiModels
-        else -> openAiModels
+        isGoogleProvider -> GOOGLE_MODELS
+        isXaiProvider -> XAI_MODELS
+        else -> OPEN_AI_MODELS
     }
-    // Voice options with descriptions for each provider
-    val openAiVoices = linkedMapOf(
-        "alloy" to "Neutral, balanced",
-        "ash" to "Clear, precise",
-        "ballad" to "Melodic, smooth",
-        "cedar" to "Natural, clear",
-        "coral" to "Warm, friendly",
-        "echo" to "Resonant, deep",
-        "marin" to "Natural, clear",
-        "sage" to "Calm, thoughtful",
-        "shimmer" to "Bright, energetic",
-        "verse" to "Versatile, expressive"
-    )
-    val xaiVoices = linkedMapOf(
-        "eve" to "Female",
-        "ara" to "Female",
-        "rex" to "Male",
-        "sal" to "Male",
-        "leo" to "Male"
-    )
-    val googleVoices = linkedMapOf(
-        "Zephyr" to "Bright",
-        "Puck" to "Upbeat",
-        "Charon" to "Informative",
-        "Kore" to "Firm",
-        "Fenrir" to "Excitable",
-        "Leda" to "Youthful",
-        "Orus" to "Firm",
-        "Aoede" to "Breezy",
-        "Callirrhoe" to "Easy-going",
-        "Autonoe" to "Bright",
-        "Enceladus" to "Breathy",
-        "Iapetus" to "Clear",
-        "Umbriel" to "Easy-going",
-        "Algieba" to "Smooth",
-        "Despina" to "Smooth",
-        "Erinome" to "Clear",
-        "Algenib" to "Gravelly",
-        "Rasalgethi" to "Informative",
-        "Laomedeia" to "Upbeat",
-        "Achernar" to "Soft",
-        "Alnilam" to "Firm",
-        "Schedar" to "Even",
-        "Gacrux" to "Mature",
-        "Pulcherrima" to "Forward",
-        "Achird" to "Friendly",
-        "Zubenelgenubi" to "Casual",
-        "Vindemiatrix" to "Gentle",
-        "Sadachbia" to "Lively",
-        "Sadaltager" to "Knowledgeable",
-        "Sulafat" to "Warm"
-    )
     // Dynamic voice map based on provider
     val voices = when {
-        isGoogleProvider -> googleVoices
-        isXaiProvider -> xaiVoices
-        else -> openAiVoices
+        isGoogleProvider -> GOOGLE_VOICES
+        isXaiProvider -> XAI_VOICES
+        else -> OPEN_AI_VOICES
     }
     val configuredProviders = remember { apiKeyManager.getConfiguredProviders() }
-    val languages = SettingsRepository.getAvailableLanguages()
-    val audioInputModes = listOf("Direct Audio", "Azure Speech")
-    val transcriptionModels = listOf("whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "gpt-4o-transcribe-diarize")
-    val turnDetectionTypes = listOf("Server VAD", "Semantic VAD")
-    val eagernessLevels = listOf("Auto (Medium)", "Low (Max 8s)", "Medium (Max 4s)", "High (Max 2s)")
-    val noiseReductionTypes = listOf("Off", "Near Field", "Far Field")
+    val languages = remember { SettingsRepository.getAvailableLanguages() }
+    val audioInputModes = AUDIO_INPUT_MODES
+    val transcriptionModels = TRANSCRIPTION_MODELS
+    val turnDetectionTypes = TURN_DETECTION_TYPES
+    val eagernessLevels = EAGERNESS_LEVELS
+    val noiseReductionTypes = NOISE_REDUCTION_TYPES
     
     // Helper to get provider display name
     fun getProviderDisplayName(providerName: String): String {

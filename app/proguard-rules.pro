@@ -1,21 +1,59 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Preserve line numbers for readable crash stack traces
+-keepattributes SourceFile,LineNumberTable
+-keepattributes Signature
+-keepattributes *Annotation*
+-keepattributes EnclosingMethod,InnerClasses
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# ==============================================================================
+# BuildConfig (ApiKeyManager reads API keys via BuildConfig::class.java.getField)
+# ==============================================================================
+-keep class ch.fhnw.pepper_realtime.BuildConfig { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# ==============================================================================
+# Gson & App Data / Network DTOs (reflection-based serialization)
+# ==============================================================================
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keepclassmembers class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+-keep class ch.fhnw.pepper_realtime.data.** { *; }
+-keep class ch.fhnw.pepper_realtime.network.** { *; }
+-keep class ch.fhnw.pepper_realtime.ui.ChatMessage { *; }
+-keep class ch.fhnw.pepper_realtime.ui.ChatMessage$** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# ==============================================================================
+# Pepper QiSDK & libqi (JNI native callbacks and proxy reflection)
+# ==============================================================================
+-keep class com.aldebaran.** { *; }
+-dontwarn com.aldebaran.**
+
+# ==============================================================================
+# Azure Cognitive Services Speech SDK (JNI native bindings)
+# ==============================================================================
+-keep class com.microsoft.cognitiveservices.speech.** { *; }
+-dontwarn com.microsoft.cognitiveservices.speech.**
+
+# ==============================================================================
+# SSHJ & Crypto (reflection-loaded providers / algorithms)
+# ==============================================================================
+-keep class net.schmizz.** { *; }
+-keep class com.hierynomus.** { *; }
+-keep class org.bouncycastle.** { *; }
+-keep class net.i2p.crypto.** { *; }
+-dontwarn net.schmizz.**
+-dontwarn com.hierynomus.**
+-dontwarn org.bouncycastle.**
+-dontwarn net.i2p.crypto.**
+-dontwarn javax.naming.**
+-dontwarn javax.management.**
+-dontwarn org.slf4j.**
+
+# ==============================================================================
+# OkHttp / Okio / Kotlin optional JVM references
+# ==============================================================================
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn java.lang.invoke.**

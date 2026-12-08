@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,7 +78,6 @@ fun StatusCapsule(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .defaultMinSize(minWidth = 250.dp) // Reverted to original width
-                .shadow(elevation = 8.dp, shape = RoundedCornerShape(40.dp))
                 .clip(RoundedCornerShape(40.dp))
                 .background(containerColor)
                 .border(1.dp, borderColor, RoundedCornerShape(40.dp))

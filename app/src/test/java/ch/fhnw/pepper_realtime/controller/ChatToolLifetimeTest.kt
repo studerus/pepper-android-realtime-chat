@@ -132,4 +132,60 @@ class ChatToolLifetimeTest {
             assertNotNull(f.registry.current!!.beginCall("call"))
         } finally { release.countDown(); parent.cancel() }
     }
+
+    @Test fun `announced Google movement tool uses SILENT scheduling even after playback ends`() = runTest {
+        val f = Fixture(this, StandardTestDispatcher(testScheduler))
+        whenever(f.settings.model).thenReturn(ch.fhnw.pepper_realtime.network.GEMINI_4_LIVE_MODEL)
+        whenever(f.viewModel.ignoreGoogleAudioUntilNextTurn).thenReturn(kotlinx.coroutines.flow.MutableStateFlow(false))
+        val moveTool = mock<Tool>()
+        whenever(moveTool.skipResponseIfAnnounced).thenReturn(true)
+        whenever(f.tools.getOrCreateTool("move_pepper")).thenReturn(moveTool)
+        whenever(f.tools.executeTool(eq("move_pepper"), any(), any())).thenReturn("""{"status":"Movement started"}""")
+
+        // Model spoke in this turn, then playback already finished before toolCall arrived
+        f.handler.onGoogleModelTurnStarted()
+        f.handler.onAudioDelta(byteArrayOf(1, 2, 3, 4), null)
+        f.handler.onGoogleToolCall(listOf(GoogleLiveEvents.FunctionCall("mv1", "move_pepper", mapOf("distance_forward" to -2.0))))
+        runCurrent()
+
+        verify(f.network).sendGoogleToolResult(eq("mv1"), eq("move_pepper"), any(), eq("SILENT"), isNull())
+    }
+
+    @Test fun `announced Google movement tool still speaks when tool returns an immediate error`() = runTest {
+        val f = Fixture(this, StandardTestDispatcher(testScheduler))
+        whenever(f.settings.model).thenReturn(ch.fhnw.pepper_realtime.network.GEMINI_4_LIVE_MODEL)
+        whenever(f.viewModel.ignoreGoogleAudioUntilNextTurn).thenReturn(kotlinx.coroutines.flow.MutableStateFlow(false))
+        val moveTool = mock<Tool>()
+        whenever(moveTool.skipResponseIfAnnounced).thenReturn(true)
+        whenever(f.tools.getOrCreateTool("move_pepper")).thenReturn(moveTool)
+        whenever(f.tools.executeTool(eq("move_pepper"), any(), any())).thenReturn("""{"error":"Movement blocked by safety check"}""")
+
+        f.handler.onGoogleModelTurnStarted()
+        f.handler.onAudioDelta(byteArrayOf(1, 2, 3, 4), null)
+        f.handler.onGoogleToolCall(listOf(GoogleLiveEvents.FunctionCall("mv2", "move_pepper", mapOf("distance_forward" to -2.0))))
+        runCurrent()
+
+        verify(f.network).sendGoogleToolResult(eq("mv2"), eq("move_pepper"), any(), isNull(), isNull())
+    }
+
+    @Test fun `unannounced Google movement tool allows normal confirmation after previous turn ended`() = runTest {
+        val f = Fixture(this, StandardTestDispatcher(testScheduler))
+        whenever(f.settings.model).thenReturn(ch.fhnw.pepper_realtime.network.GEMINI_4_LIVE_MODEL)
+        whenever(f.viewModel.ignoreGoogleAudioUntilNextTurn).thenReturn(kotlinx.coroutines.flow.MutableStateFlow(false))
+        val moveTool = mock<Tool>()
+        whenever(moveTool.skipResponseIfAnnounced).thenReturn(true)
+        whenever(f.tools.getOrCreateTool("move_pepper")).thenReturn(moveTool)
+        whenever(f.tools.executeTool(eq("move_pepper"), any(), any())).thenReturn("""{"status":"Movement started"}""")
+
+        // Previous turn spoke and finished
+        f.handler.onGoogleModelTurnStarted()
+        f.handler.onAudioDelta(byteArrayOf(1, 2, 3, 4), null)
+        f.handler.onResponseDone(RealtimeEvents.ResponseDone())
+
+        // New turn invokes tool directly without prior speech
+        f.handler.onGoogleToolCall(listOf(GoogleLiveEvents.FunctionCall("mv3", "move_pepper", mapOf("distance_forward" to -2.0))))
+        runCurrent()
+
+        verify(f.network).sendGoogleToolResult(eq("mv3"), eq("move_pepper"), any(), isNull(), isNull())
+    }
 }

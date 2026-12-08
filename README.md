@@ -55,6 +55,7 @@ A multimodal AI system for the Pepper robot powered by advanced speech-to-speech
 - [Architecture](#-architecture)
 - [Development](#-development)
 - [Troubleshooting](#-troubleshooting)
+  - [Pepper Tablet Performance Optimization](#pepper-tablet-performance-optimization)
 - [Contributing](#-contributing)
 - [Citation](#-citation)
 - [License](#-license)
@@ -1860,6 +1861,79 @@ Context window compression (enabled by default) and WebSocket lifetime are indep
 - This prevents navigation errors caused by incompatible coordinate systems
 - Each map creates its own coordinate system, making old locations invalid
 - Simply re-save your important locations after creating the new map
+
+### Pepper Tablet Performance Optimization
+
+The Pepper 1.8a tablet (`LPT_200AR`) runs Android 6.0 (API 23) on a MediaTek MT8127 (quad-core Cortex-A7 @ 1.3 GHz) with only **~1 GB of RAM (971 MB usable)**. If the tablet feels sluggish or animations stutter, the most common cause is **RAM exhaustion and ZRAM swap thrashing** rather than CPU load:
+
+- When a Google account is signed in and Google Play Store is active, Google apps and Google Play Services silently auto-update to modern builds designed for 8–16 GB RAM devices. On a 1 GB tablet, those background processes (`googlequicksearchbox`, `vending`, `gms`, `gm`, calendar sync, YouTube, Maps, Gboard) can consume **350+ MB PSS plus 150+ MB in ZRAM swap**, leaving almost no free memory for Android or this app.
+
+#### 1. Deploy the Minified Pepper Release Build
+Always install the `pepperRelease` APK (see [Connect to Pepper and Deploy](#5-connect-to-pepper-and-deploy)) rather than a debug build for everyday use. Release builds enable R8 code/resource shrinking and restrict native libraries to `armeabi-v7a`, cutting the APK size from ~136 MB down to ~32 MB and reducing DEX memory usage.
+
+#### 2. Remove Unused Google & Logger Bloat via ADB (No Root Required)
+On non-root Android 6.0, `pm disable-user` is blocked for the ADB shell user, but `pm uninstall <pkg>` safely reverts updated system apps to their lightweight factory versions and `pm uninstall -k --user 0 <pkg>` removes unused apps for user 0.
+
+```bash
+# Connect to the Pepper tablet via ADB (replace with your tablet's IP)
+adb connect <PEPPER_TABLET_IP>:5555
+
+# Revert keyboard and Chrome updates to lightweight factory versions (keeps both apps)
+adb shell pm uninstall com.google.android.inputmethod.latin
+adb shell pm uninstall com.android.chrome
+
+# Remove unused Google & MediaTek background bloat for user 0
+for pkg in \
+  com.google.android.googlequicksearchbox \
+  com.android.vending \
+  com.google.android.gm \
+  com.google.android.youtube \
+  com.google.android.apps.maps \
+  com.google.android.videos \
+  com.google.android.syncadapters.calendar \
+  com.google.android.syncadapters.contacts \
+  com.android.calendar \
+  com.google.android.feedback \
+  com.google.android.partnersetup \
+  com.google.android.configupdater \
+  com.google.android.marvin.talkback \
+  com.mediatek.mtklogger; do
+  adb shell pm uninstall "$pkg" 2>/dev/null
+  adb shell pm uninstall -k --user 0 "$pkg"
+done
+```
+
+> **Do NOT remove:**
+> - `com.google.android.webview` — required by the in-app YouTube player (`YouTubePlayerDialog`).
+> - `com.google.android.inputmethod.latin` — only revert its update above; keep the factory keyboard installed.
+> - Pepper / SoftBank system packages: `com.aldebaran.robotservice`, `com.anc.usbcontrolservice`, `jp.softbank.uimanager`, `jp.softbank.tabletbrowser`, `com.softbankrobotics.adeclient`.
+
+#### 3. Revert Google Play Services (`com.google.android.gms`) to Factory Version
+Modern Google Play Services updates alone can consume **~160+ MB PSS**. This app does not depend on Google Play Services. To revert it to the lightweight 2016 factory APK (~35 MB PSS):
+
+1. On the tablet, open **Settings → Security → Device administrators** and uncheck the Google Play Services entries (otherwise ADB returns `DELETE_FAILED_DEVICE_POLICY_MANAGER`).
+2. Run:
+   ```bash
+   adb shell pm uninstall com.google.android.gms
+   ```
+   *(Because Play Store was removed in step 2, Google Play Services will not auto-update again.)*
+3. Reboot the tablet once to clear remaining ZRAM swap.
+
+#### 4. Disable Android System Animations
+```bash
+adb shell settings put global window_animation_scale 0.0
+adb shell settings put global transition_animation_scale 0.0
+adb shell settings put global animator_duration_scale 0.0
+```
+
+#### 5. Verify RAM Usage & Improve Debugging Logs (Optional)
+```bash
+# Check top memory consumers and free RAM / ZRAM swap
+adb shell "dumpsys meminfo | head -n 25; dumpsys meminfo | tail -n 10"
+
+# Optional: enlarge Android 6's tiny 256 KB logcat ring buffer (wraps in <60s) to 2 MB
+adb shell logcat -G 2M
+```
 
 ### Logging
 The app provides detailed logs for debugging:

@@ -25,6 +25,9 @@ class TurnPepperTool : Tool {
 
     override fun getName(): String = "turn_pepper"
 
+    // Suppress duplicate confirmation if the model already announced the turn before calling the tool
+    override val skipResponseIfAnnounced: Boolean = true
+
     override fun getDefinition(): JSONObject {
         return JSONObject().apply {
             put("type", "function")

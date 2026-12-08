@@ -111,8 +111,9 @@ class DashboardManagerTest {
     // ==================== Data Update Tests ====================
 
     @Test
-    fun `updateDashboardHumans updates state`() {
+    fun `updateDashboardHumans updates state when visible`() {
         // Arrange
+        manager.showDashboard()
         val human = PerceptionData.HumanInfo().apply {
             trackId = 1
             recognizedName = "John"
@@ -132,6 +133,31 @@ class DashboardManagerTest {
         // Assert
         assertEquals(1, manager.state.value.humans.size)
         assertEquals("John", manager.state.value.humans[0].recognizedName)
+        assertEquals(timestamp, manager.state.value.lastUpdate)
+    }
+
+    @Test
+    fun `updateDashboardHumans caches updates while hidden and flushes on show`() {
+        // Arrange
+        val human = PerceptionData.HumanInfo().apply {
+            trackId = 2
+            recognizedName = "Alice"
+        }
+        val timestamp = "12:35:00"
+
+        // Act while hidden
+        manager.updateDashboardHumans(listOf(human), timestamp)
+
+        // Assert UI state does not churn while hidden
+        assertTrue(manager.state.value.humans.isEmpty())
+        assertEquals("", manager.state.value.lastUpdate)
+
+        // Act - open dashboard
+        manager.showDashboard()
+
+        // Assert cached data is immediately flushed
+        assertEquals(1, manager.state.value.humans.size)
+        assertEquals("Alice", manager.state.value.humans[0].recognizedName)
         assertEquals(timestamp, manager.state.value.lastUpdate)
     }
 

@@ -51,6 +51,10 @@ class ChatRealtimeHandler(
     // Google Live API: counter to generate unique turn IDs
     private var googleTurnCounter = 0
 
+    // Tracks whether the current Google turn has already produced speech before a tool call
+    @Volatile
+    private var currentGoogleTurnHadSpeech = false
+
     fun setToolContext(context: ToolContext?) {
         this.toolContext = context
     }
@@ -65,6 +69,10 @@ class ChatRealtimeHandler(
         
         if (responseId != null && responseId == viewModel.cancelledResponseId) {
             return // drop transcript of cancelled response (only for non-Google)
+        }
+
+        if (responseId == null && !delta.isNullOrBlank()) {
+            currentGoogleTurnHadSpeech = true
         }
 
         // Debug: Log first delta to verify transcript is being processed
@@ -144,8 +152,11 @@ class ChatRealtimeHandler(
         // Google Live API: Ignore audio after manual interrupt until next turn
         // This prevents continued playback after user taps interrupt button
         if (responseId == null && viewModel.ignoreGoogleAudioUntilNextTurn.value) {
-            Log.d(TAG, "Ignoring Google audio chunk (manual interrupt active)")
             return
+        }
+
+        if (responseId == null) {
+            currentGoogleTurnHadSpeech = true
         }
 
         // Note: State transition to SPEAKING is handled by AudioPlayer.Listener.onPlaybackStarted()
@@ -168,6 +179,7 @@ class ChatRealtimeHandler(
     }
 
     override fun onResponseDone(event: RealtimeEvents.ResponseDone) {
+        currentGoogleTurnHadSpeech = false
         val session = workRegistry.current ?: return
         viewModel.setResponseGenerating(false) // API finished generating
         Log.i(TAG, "Full response received. Processing final output.")
@@ -221,19 +233,20 @@ class ChatRealtimeHandler(
 
                     // Check if tool should skip response when already announced
                     val tool = toolRegistry.getOrCreateTool(toolName.orEmpty())
-                    val skipResponse = messageItems.isNotEmpty() && (tool?.skipResponseIfAnnounced == true)
-                    val shouldRequestResponse = !skipResponse
-                    
-                    if (skipResponse) {
-                        Log.d(TAG, "Tool '$toolName' was announced in response, skipping follow-up response request")
-                    }
+                    val candidateSkipResponse = messageItems.isNotEmpty() && (tool?.skipResponseIfAnnounced == true)
 
-                    viewModel.isExpectingFinalAnswerAfterToolCall = shouldRequestResponse
+                    viewModel.isExpectingFinalAnswerAfterToolCall = !candidateSkipResponse
                     
                     launchTool(operation, toolName.orEmpty(), args) { result ->
                         session.completeCall(callId)
                         postToMain {
                             operation.runIfActive { viewModel.updateFunctionCallResult(functionCall.uuid, result) }
+                        }
+                        val shouldRequestResponse = !candidateSkipResponse || isToolResultError(result)
+                        if (!shouldRequestResponse) {
+                            Log.d(TAG, "Tool '$toolName' was announced in response, skipping follow-up response request")
+                        } else {
+                            viewModel.isExpectingFinalAnswerAfterToolCall = true
                         }
                         sessionController?.sendToolResult(callId, result, requestResponse = shouldRequestResponse)
                     }
@@ -380,6 +393,7 @@ class ChatRealtimeHandler(
 
     override fun onGoogleSetupComplete() {
         Log.i(TAG, "Google Live API setup complete")
+        currentGoogleTurnHadSpeech = false
         // Reset interrupt flag for fresh session
         viewModel.setIgnoreGoogleAudio(false)
         // Notify session manager that Google setup is confirmed
@@ -391,6 +405,7 @@ class ChatRealtimeHandler(
     }
 
     override fun onGoogleModelTurnStarted() {
+        currentGoogleTurnHadSpeech = false
         viewModel.setResponseGenerating(true)
         // First modelTurn received - Google has started responding
         // Increment turn counter for new response ID
@@ -413,6 +428,7 @@ class ChatRealtimeHandler(
 
     override fun onGoogleInterrupted() {
         Log.i(TAG, "Google: Barge-in detected - stopping audio playback")
+        currentGoogleTurnHadSpeech = false
         audioPlayer.interruptNow()
         viewModel.setAudioPlaying(false)
         
@@ -442,17 +458,12 @@ class ChatRealtimeHandler(
             val functionCall = ChatMessage.createFunctionCall(toolName, args.toString(), ChatMessage.Sender.ROBOT)
             viewModel.addMessage(functionCall)
 
-            // Check if tool should skip response when already announced
-            // For Google: if audio is playing, the model announced the action
+            // Check if tool should skip response when already announced in the same turn
             val tool = toolRegistry.getOrCreateTool(toolName)
-            val wasAnnounced = audioPlayer.isPlaying()
-            val skipResponse = wasAnnounced && (tool?.skipResponseIfAnnounced == true)
-            
-            if (skipResponse) {
-                Log.d(TAG, "Google: Tool '$toolName' was announced (audio playing), using SILENT scheduling")
-            }
+            val wasAnnounced = currentGoogleTurnHadSpeech || audioPlayer.isPlaying()
+            val candidateSkipResponse = wasAnnounced && (tool?.skipResponseIfAnnounced == true)
 
-            viewModel.isExpectingFinalAnswerAfterToolCall = !skipResponse
+            viewModel.isExpectingFinalAnswerAfterToolCall = !candidateSkipResponse
 
             launchTool(operation, toolName, args) { toolResult ->
                 session.completeCall(callId)
@@ -477,6 +488,14 @@ class ChatRealtimeHandler(
                     operation.runIfActive { viewModel.updateFunctionCallResult(functionCall.uuid, responseResult) }
                 }
 
+                // Never suppress follow-up speech if the tool returned an immediate error
+                val skipResponse = candidateSkipResponse && !isToolResultError(responseResult)
+                if (skipResponse) {
+                    Log.d(TAG, "Google: Tool '$toolName' was announced in this turn, using SILENT scheduling")
+                } else {
+                    viewModel.isExpectingFinalAnswerAfterToolCall = true
+                }
+
                 // Send result back to Google
                 if (skipResponse && !RealtimeApiProvider.isGemini4LiveModel(settingsRepository.model)) {
                     Log.d(TAG, "Google: Skipping tool response for '$toolName' (skipResponseIfAnnounced)")
@@ -497,6 +516,15 @@ class ChatRealtimeHandler(
         Log.i(TAG, "Google: Tool call cancellation for ${ids.size} call(s)")
         ids.forEach { id ->
             workRegistry.current?.cancelCall(id)
+        }
+    }
+
+    private fun isToolResultError(toolResult: String): Boolean {
+        return try {
+            val json = JSONObject(toolResult)
+            json.has("error") && !json.isNull("error") && json.optString("error").isNotBlank()
+        } catch (_: Exception) {
+            false
         }
     }
 
