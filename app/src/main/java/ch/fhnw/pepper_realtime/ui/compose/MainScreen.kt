@@ -411,6 +411,7 @@ private fun OverlaysSlot(
     val memoryState by viewModel.memoryGameState.collectAsStateWithLifecycle()
     val drawingState by viewModel.drawingGameState.collectAsStateWithLifecycle()
     val melodyPlayerState by viewModel.melodyPlayerState.collectAsStateWithLifecycle()
+    val directionsState by viewModel.directionsState.collectAsStateWithLifecycle()
     val faceManagementState by viewModel.faceManagementState.collectAsStateWithLifecycle()
     val eventRulesState by viewModel.eventRulesState.collectAsStateWithLifecycle()
     val perceptionSettingsState by viewModel.perceptionSettingsState.collectAsStateWithLifecycle()
@@ -503,6 +504,14 @@ private fun OverlaysSlot(
         MelodyPlayerDialog(
             state = melodyPlayerState,
             onDismiss = { viewModel.dismissMelodyPlayer() }
+        )
+    }
+
+    if (directionsState.isVisible) {
+        DirectionsOverlay(
+            state = directionsState,
+            onSelectRoute = viewModel::selectDirectionsRoute,
+            onDismiss = viewModel::dismissDirections
         )
     }
 }

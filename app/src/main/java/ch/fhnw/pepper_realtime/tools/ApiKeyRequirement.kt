@@ -21,6 +21,7 @@ sealed class ApiKeyRequirement {
  */
 enum class ApiKeyType {
     GOOGLE,
+    GOOGLE_MAPS,
     OPENWEATHER,
     YOUTUBE,
     GROQ;
@@ -28,6 +29,7 @@ enum class ApiKeyType {
     fun isAvailable(context: ToolContext): Boolean {
         return when (this) {
             GOOGLE -> context.apiKeyManager.isInternetSearchAvailable()
+            GOOGLE_MAPS -> context.apiKeyManager.isDirectionsAvailable()
             OPENWEATHER -> context.apiKeyManager.isWeatherAvailable()
             YOUTUBE -> context.apiKeyManager.isYouTubeAvailable()
             GROQ -> context.apiKeyManager.isVisionAnalysisAvailable()

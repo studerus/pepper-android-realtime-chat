@@ -207,6 +207,7 @@ fun FunctionCallCard(
 private fun getFunctionIcon(functionName: String?): String {
     return when (functionName) {
         "search_internet" -> "🌐"
+        "get_directions" -> "🗺️"
         "get_weather" -> "🌤️"
         "analyze_vision" -> "👁️"
         "play_animation" -> "🤖"
@@ -223,6 +224,7 @@ private fun getFunctionIcon(functionName: String?): String {
 private fun getFunctionDisplayName(functionName: String?): String {
     return when (functionName) {
         "search_internet" -> "Internet Search"
+        "get_directions" -> "Directions"
         "get_weather" -> "Weather"
         "analyze_vision" -> "Vision Analysis"
         "play_animation" -> "Animation"
@@ -239,6 +241,7 @@ private fun getFunctionDisplayName(functionName: String?): String {
 private fun generateSummary(functionName: String?, hasResult: Boolean): String {
     return when (functionName) {
         "search_internet" -> if (hasResult) "Internet search completed" else "Searching internet..."
+        "get_directions" -> if (hasResult) "Directions retrieved" else "Getting directions..."
         "get_weather" -> if (hasResult) "Weather information retrieved" else "Getting weather..."
         "analyze_vision" -> if (hasResult) "Image analysis completed" else "Analyzing image..."
         "play_animation" -> if (hasResult) "Animation played" else "Playing animation..."

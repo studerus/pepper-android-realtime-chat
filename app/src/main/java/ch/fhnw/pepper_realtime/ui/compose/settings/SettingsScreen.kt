@@ -730,6 +730,7 @@ private fun ToolsSection(
                 when (toolName) {
                     "analyze_vision" -> "Groq" to apiKeyManager.isVisionAnalysisAvailable()
                     "search_internet" -> "Google" to apiKeyManager.isInternetSearchAvailable()
+                    "get_directions" -> "Google Maps" to apiKeyManager.isDirectionsAvailable()
                     "get_weather" -> "OpenWeatherMap" to apiKeyManager.isWeatherAvailable()
                     "play_youtube_video" -> "YouTube" to apiKeyManager.isYouTubeAvailable()
                     else -> null to true

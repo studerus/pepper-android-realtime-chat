@@ -143,6 +143,8 @@ class ChatViewModel @Inject constructor(
     val navigationState: StateFlow<NavigationUiState> = navigationManager.state
     val dashboardState: StateFlow<DashboardState> = dashboardManager.state
     val melodyPlayerState: StateFlow<MelodyPlayerState> = melodyManager.state
+    private val _directionsState = MutableStateFlow(DirectionsOverlayState())
+    val directionsState: StateFlow<DirectionsOverlayState> = _directionsState.asStateFlow()
     val faceManagementState: StateFlow<FaceManagementState> = faceManager.faceManagementState
     val perceptionSettingsState: StateFlow<PerceptionSettingsState> = faceManager.perceptionSettingsState
     val eventRulesState: StateFlow<EventRulesState> = eventRulesManager.state
@@ -396,6 +398,20 @@ class ChatViewModel @Inject constructor(
         melodyManager.dismissMelodyPlayer()
     }
 
+    fun showDirections(state: DirectionsOverlayState) {
+        _directionsState.value = state.copy(isVisible = true)
+    }
+
+    fun selectDirectionsRoute(index: Int) {
+        _directionsState.update { current ->
+            if (index in current.routes.indices) current.copy(selectedRouteIndex = index) else current
+        }
+    }
+
+    fun dismissDirections() {
+        _directionsState.value = DirectionsOverlayState()
+    }
+
     private val chatActivityOwners = mutableMapOf<String, ch.fhnw.pepper_realtime.tools.OperationScope>()
 
     fun ownChatActivity(kind: String, owner: ch.fhnw.pepper_realtime.tools.OperationScope, stop: () -> Unit) {
@@ -414,6 +430,7 @@ class ChatViewModel @Inject constructor(
         ticTacToeGameManager.dismissGame()
         drawingGameManager.dismissGame()
         dismissMelodyPlayer()
+        dismissDirections()
     }
 
     /**

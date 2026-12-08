@@ -60,8 +60,13 @@ class ApiKeyManager @Inject constructor(context: Context) {
     val googleApiKey: String
         get() = getBuildConfigKey("GOOGLE_API_KEY", settings.getString("GOOGLE_API_KEY", "") ?: "")
 
+    val googleMapsApiKey: String
+        get() = getBuildConfigKey("GOOGLE_MAPS_API_KEY", settings.getString("GOOGLE_MAPS_API_KEY", "") ?: "")
+
     // Validation methods
     fun hasValidGoogleKey(): Boolean = isValidKey(googleApiKey)
+
+    fun hasValidGoogleMapsKey(): Boolean = isValidKey(googleMapsApiKey)
 
     fun hasValidOpenWeatherKey(): Boolean = isValidKey(openWeatherApiKey)
 
@@ -73,6 +78,8 @@ class ApiKeyManager @Inject constructor(context: Context) {
 
     fun isInternetSearchAvailable(): Boolean = hasValidGoogleKey()
 
+    fun isDirectionsAvailable(): Boolean = hasValidGoogleMapsKey()
+
     fun isWeatherAvailable(): Boolean = hasValidOpenWeatherKey()
 
     fun isYouTubeAvailable(): Boolean = hasValidYouTubeKey()
@@ -83,6 +90,13 @@ class ApiKeyManager @Inject constructor(context: Context) {
             🔑 Internet search requires GOOGLE_API_KEY.
             Get key at: https://aistudio.google.com/
             Add to local.properties: GOOGLE_API_KEY=your_key
+        """.trimIndent()
+
+    val directionsSetupMessage: String
+        get() = """
+            🔑 Directions require GOOGLE_MAPS_API_KEY with the Routes API enabled.
+            Create key in Google Cloud Console: https://console.cloud.google.com/
+            Enable "Routes API" and add to local.properties: GOOGLE_MAPS_API_KEY=your_key
         """.trimIndent()
 
     val weatherSetupMessage: String

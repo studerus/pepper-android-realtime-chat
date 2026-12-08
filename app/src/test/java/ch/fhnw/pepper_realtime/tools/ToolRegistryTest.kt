@@ -33,6 +33,7 @@ class ToolRegistryTest {
         assertTrue("Should contain get_random_joke", allTools.contains("get_random_joke"))
         assertTrue("Should contain search_internet", allTools.contains("search_internet"))
         assertTrue("Should contain get_weather", allTools.contains("get_weather"))
+        assertTrue("Should contain get_directions", allTools.contains("get_directions"))
     }
 
     @Test

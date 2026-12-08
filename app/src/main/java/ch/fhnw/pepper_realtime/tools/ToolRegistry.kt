@@ -10,6 +10,7 @@ import ch.fhnw.pepper_realtime.tools.games.QuizTool
 import ch.fhnw.pepper_realtime.tools.games.TicTacToeMoveTool
 import ch.fhnw.pepper_realtime.tools.games.TicTacToeStartTool
 import ch.fhnw.pepper_realtime.tools.information.GetDateTimeTool
+import ch.fhnw.pepper_realtime.tools.information.GetDirectionsTool
 import ch.fhnw.pepper_realtime.tools.information.GetRandomJokeTool
 import ch.fhnw.pepper_realtime.tools.information.GetWeatherTool
 import ch.fhnw.pepper_realtime.tools.information.SearchInternetTool
@@ -63,6 +64,7 @@ class ToolRegistry {
         registerTool("get_random_joke") { GetRandomJokeTool() }
         registerTool("search_internet") { SearchInternetTool() }
         registerTool("get_weather") { GetWeatherTool() }
+        registerTool("get_directions") { GetDirectionsTool() }
 
         // Entertainment tools
         registerTool("play_animation") { PlayAnimationTool() }

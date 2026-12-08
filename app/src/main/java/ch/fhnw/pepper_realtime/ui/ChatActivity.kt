@@ -366,7 +366,8 @@ class ChatActivity : AppCompatActivity(), ToolHost {
             !viewModel.userSpeechActive && !viewModel.isAudioPlaying.value && !viewModel.isResponseGenerating.value &&
             !viewModel.quizState.value.isVisible && !viewModel.ticTacToeState.value.isVisible &&
             !viewModel.memoryGameState.value.isVisible && !viewModel.drawingGameState.value.isVisible &&
-            !viewModel.melodyPlayerState.value.isVisible && !viewModel.dashboardState.value.isVisible &&
+            !viewModel.melodyPlayerState.value.isVisible && !viewModel.directionsState.value.isVisible &&
+            !viewModel.dashboardState.value.isVisible &&
             !viewModel.navigationState.value.isVisible && !viewModel.eventRulesState.value.isVisible
 
     override fun onStop() {

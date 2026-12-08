@@ -177,6 +177,7 @@ A multimodal AI system for the Pepper robot powered by advanced speech-to-speech
 - **Local Face Recognition** - On-device face identification running on Pepper's head (no cloud API needed)
 - **Event-Based Rule System** - Define custom rules to automatically send context updates to AI based on perception events (person recognized, appeared, etc.)
 - **Internet Search** - Real-time web search via native provider search (Google Search / x.ai Web Search) or Gemini Search Grounding (`GOOGLE_API_KEY`) for OpenAI/Azure
+- **Directions & Public Transit** - Route planning, travel times, and public transport schedules via Google Maps Routes API (`GOOGLE_MAPS_API_KEY`) with a lightweight tablet overlay
 - **Weather Information** - Current weather and forecasts via OpenWeatherMap API
 - **Interactive Quizzes** - Dynamic quiz generation and interaction
 - **Tic Tac Toe Game** - Play against the AI on the tablet with a visual board
@@ -274,6 +275,7 @@ GOOGLE_API_KEY=your_google_api_key_here
 AZURE_SPEECH_KEY=your_azure_speech_key_here
 AZURE_SPEECH_REGION=your_azure_region
 GROQ_API_KEY=your_groq_key_here
+GOOGLE_MAPS_API_KEY=your_google_maps_key_here
 OPENWEATHER_API_KEY=your_weather_key
 YOUTUBE_API_KEY=your_youtube_api_key
 ```
@@ -592,6 +594,12 @@ The JSON records usage reports and separates spontaneous audio from that final r
 - **Key**: Uses `GOOGLE_API_KEY` from [Google AI Studio](https://aistudio.google.com/) (no separate search API key needed)
 - **Precedence**: Automatically skipped when native Google Search (Gemini) or Web Search (x.ai) is enabled in settings
 
+#### Google Maps Routes API (Directions & Public Transit)
+- **Free Tier**: 10,000 free requests/month in the Essentials tier (the app omits traffic-aware routing to stay in Essentials)
+- **Get Key**: [console.cloud.google.com](https://console.cloud.google.com/) → Enable **Routes API** → Create API key (restrict to Routes API and optionally set a monthly quota cap)
+- **Add to `local.properties`**: `GOOGLE_MAPS_API_KEY=your_key`
+- **Enables**: Public transit schedules, driving, walking, and bicycling routes with an interactive tablet overlay
+
 #### OpenWeatherMap API (Weather)
 - **Free Tier**: 1,000 calls/day
 - **Get Key**: [openweathermap.org/api](https://openweathermap.org/api)
@@ -651,6 +659,7 @@ This app sends data to third-party services when features are used:
 - **"What time is it?"** or **"What's the date?"** - Gets current date and time information
 - **"What's the weather like?"** - Gets weather information (requires OpenWeather API)
 - **"Search for [topic]"** - Performs internet search (uses native provider search or `GOOGLE_API_KEY`)
+- **"How do I get from X to Y?"** / **"When is the next train to Z?"** - Calculates public transit, driving, walking, or bicycling routes (requires `GOOGLE_MAPS_API_KEY` with Routes API)
 - **"Play [song/video]"** - Searches and plays YouTube videos (requires YouTube API)
 - **"Tell me a joke"** - Random joke from local database
 - **"Show me [animation]"** - Plays Pepper animations (hello/wave, bow, applause, kisses, laugh, happy, etc.)
