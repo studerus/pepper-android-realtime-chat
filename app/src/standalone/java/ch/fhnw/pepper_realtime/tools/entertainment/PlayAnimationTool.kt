@@ -24,7 +24,7 @@ class PlayAnimationTool : Tool {
         return JSONObject().apply {
             put("type", "function")
             put("name", getName())
-            put("description", "Play an animation on Pepper robot.")
+            put("description", "Play an animation on Pepper robot. Call immediately without announcing it first — this tool returns as soon as the animation starts, so you can speak naturally while it plays.")
             put("parameters", JSONObject().apply {
                 put("type", "object")
                 put("properties", JSONObject().apply {
