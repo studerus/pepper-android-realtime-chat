@@ -438,9 +438,10 @@ fun SettingsScreen(
                         )
                     }
                     
-                    if (!isGemini38Live && (!isGemini4Live || settings.googleThinkingLevel != "minimal")) SettingsSwitch(
+                    // Show Thinking - only Gemini 2.5 Live streams text thought summaries
+                    if (!isGemini31 && !isGemini38Live && !isGemini4Live) SettingsSwitch(
                         label = "Show Thinking",
-                        description = if (isGemini31 || isGemini4Live) "Display AI thinking traces in chat" else "Display AI thinking traces in chat (requires Thinking Budget > 0)",
+                        description = "Display AI thinking traces in chat (requires Thinking Budget > 0)",
                         checked = settings.googleShowThinking,
                         onCheckedChange = { viewModel.setGoogleShowThinking(it) }
                     )
