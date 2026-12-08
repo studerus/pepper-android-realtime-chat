@@ -54,6 +54,12 @@ class FollowHumanTool : Tool {
                         .put("minimum", 0.5)
                         .put("maximum", 3.0)
                         .put("default", 1.0))
+                    put("speed", JSONObject()
+                        .put("type", "number")
+                        .put("description", "Optional maximum following speed in m/s (0.1-0.55)")
+                        .put("minimum", 0.1)
+                        .put("maximum", 0.55)
+                        .put("default", 0.5))
                 })
             })
         }
@@ -61,9 +67,12 @@ class FollowHumanTool : Tool {
 
     override fun execute(args: JSONObject, context: ToolContext): String {
         var distance = args.optDouble("distance", 1.0)
-        
         if (distance < 0.5 || distance > 3.0) {
             distance = 1.0
+        }
+        var speed = args.optDouble("speed", 0.5)
+        if (speed < 0.1 || speed > 0.55) {
+            speed = 0.5
         }
 
         synchronized(stateLock) {
@@ -73,13 +82,14 @@ class FollowHumanTool : Tool {
                     .toString()
             }
 
-            Log.i(TAG, "🤖 [SIMULATED] Following human at %.1fm distance".format(distance))
+            Log.i(TAG, "🤖 [SIMULATED] Following human at %.1fm distance (%.2f m/s)".format(distance, speed))
             isFollowing = true
         }
 
         return JSONObject().apply {
             put("status", "following_started")
             put("distance", distance)
+            put("speed", speed)
             put("message", String.format(
                 Locale.US,
                 "Would follow nearest human at %.1f meters distance",

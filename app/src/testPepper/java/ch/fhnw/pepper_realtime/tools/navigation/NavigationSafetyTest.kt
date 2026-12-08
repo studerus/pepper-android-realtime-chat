@@ -41,7 +41,9 @@ class NavigationSafetyTest {
             ApproachHumanTool() to """{"human_id":1.5}""",
             ApproachHumanTool() to """{"human_id":"2"}""",
             FollowHumanTool() to """{"distance":"NaN"}""",
-            FollowHumanTool() to """{"distance":0.1}"""
+            FollowHumanTool() to """{"distance":0.1}""",
+            FollowHumanTool() to """{"speed":1.0}""",
+            FollowHumanTool() to """{"speed":"fast"}"""
         )
         for ((tool, json) in cases) {
             val context = mock<ToolContext>()

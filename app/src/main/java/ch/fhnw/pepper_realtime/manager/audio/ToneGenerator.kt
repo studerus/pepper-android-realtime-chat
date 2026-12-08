@@ -20,6 +20,8 @@ class ToneGenerator {
     companion object {
         private const val SAMPLE_RATE = 44100
         private const val TAG = "ToneGenerator"
+        // Pure sine waves have much higher RMS loudness than speech; keep well below full scale.
+        internal const val BASE_AMPLITUDE = 0.25
     }
 
     private val noteFrequencies = mapOf(
@@ -115,7 +117,7 @@ class ToneGenerator {
 
         for (i in 0 until numSamples) {
             // Apply a simple envelope (fade in/out) to avoid clicks
-            var amplitude = 0.8
+            var amplitude = BASE_AMPLITUDE
             if (i < 500) { // Fade in over ~500 samples
                 amplitude *= (i / 500.0)
             } else if (i > numSamples - 500) { // Fade out
