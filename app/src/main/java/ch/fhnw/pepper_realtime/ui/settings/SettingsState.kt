@@ -21,7 +21,7 @@ data class SettingsState(
     val enabledTools: Set<String> = emptySet(),
     
     // Realtime API Settings (OpenAI)
-    val transcriptionModel: String = "whisper-1",
+    val transcriptionModel: String = "gpt-transcribe",
     val transcriptionLanguage: String = "",
     val transcriptionPrompt: String = "",
     val turnDetectionType: String = "server_vad",

@@ -1168,13 +1168,11 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
                 input.put("turn_detection", turnDetection)
 
-                // Transcription configuration
+                // Transcription configuration (language follows Preferred Conversation Language)
                 val transcription = JSONObject().apply {
                     put("model", settings.transcriptionModel)
-                    val transcriptLang = settings.transcriptionLanguage
-                    if (!transcriptLang.isNullOrEmpty()) {
-                        put("language", transcriptLang)
-                    }
+                    ConversationLanguage.fromCode(settings.preferredConversationLanguage)
+                        .openAiTranscriptionLanguage?.let { put("language", it) }
                     val transcriptPrompt = settings.transcriptionPrompt
                     if (!transcriptPrompt.isNullOrEmpty()) {
                         put("prompt", transcriptPrompt)
@@ -1251,13 +1249,11 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
                 // Configure input audio format
                 sessionConfig.put("input_audio_format", "pcm16")
 
-                // Enable input audio transcription
+                // Enable input audio transcription (language follows Preferred Conversation Language)
                 val inputTranscription = JSONObject().apply {
                     put("model", settings.transcriptionModel)
-                    val transcriptLang = settings.transcriptionLanguage
-                    if (!transcriptLang.isNullOrEmpty()) {
-                        put("language", transcriptLang)
-                    }
+                    ConversationLanguage.fromCode(settings.preferredConversationLanguage)
+                        .openAiTranscriptionLanguage?.let { put("language", it) }
                     val transcriptPrompt = settings.transcriptionPrompt
                     if (!transcriptPrompt.isNullOrEmpty()) {
                         put("prompt", transcriptPrompt)

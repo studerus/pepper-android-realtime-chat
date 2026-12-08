@@ -107,7 +107,13 @@ private val GOOGLE_VOICES = linkedMapOf(
 )
 
 private val AUDIO_INPUT_MODES = listOf("Direct Audio", "Azure Speech")
-private val TRANSCRIPTION_MODELS = listOf("whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "gpt-4o-transcribe-diarize")
+private val TRANSCRIPTION_MODELS = listOf(
+    "gpt-transcribe",
+    "gpt-4o-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gpt-4o-transcribe-diarize",
+    "whisper-1"
+)
 private val TURN_DETECTION_TYPES = listOf("Server VAD", "Semantic VAD")
 private val EAGERNESS_LEVELS = listOf("Auto (Medium)", "Low (Max 8s)", "Medium (Max 4s)", "High (Max 2s)")
 private val NOISE_REDUCTION_TYPES = listOf("Off", "Near Field", "Far Field")
@@ -130,14 +136,12 @@ fun SettingsScreen(
     
     // Local state for text fields - changes are applied immediately to ViewModel (batched)
     var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
-    var transcriptionLanguage by remember(settings.transcriptionLanguage) { mutableStateOf(settings.transcriptionLanguage) }
     var transcriptionPrompt by remember(settings.transcriptionPrompt) { mutableStateOf(settings.transcriptionPrompt) }
     var idleTimeoutText by remember(settings.idleTimeout) { mutableStateOf(settings.idleTimeout?.toString() ?: "") }
     var enabledTools by remember(settings.enabledTools) { mutableStateOf(settings.enabledTools) }
     
     // Apply text field changes immediately when they change (ViewModel batches them)
     LaunchedEffect(systemPrompt) { viewModel.setSystemPrompt(systemPrompt) }
-    LaunchedEffect(transcriptionLanguage) { viewModel.setTranscriptionLanguage(transcriptionLanguage) }
     LaunchedEffect(transcriptionPrompt) { viewModel.setTranscriptionPrompt(transcriptionPrompt) }
     LaunchedEffect(enabledTools) { viewModel.setEnabledTools(enabledTools) }
     
@@ -256,6 +260,18 @@ fun SettingsScreen(
                 )
             }
             
+            // API Provider - directly before Model selection
+            if (configuredProviders.isNotEmpty()) {
+                SettingsSegmentedButton(
+                    label = "API Provider",
+                    options = configuredProviders.map { it.getDisplayName() },
+                    selectedOption = getProviderDisplayName(settings.apiProvider),
+                    onOptionSelected = { displayName ->
+                        viewModel.setApiProvider(getProviderEnumName(displayName))
+                    }
+                )
+            }
+
             // Model - apply immediately
             SettingsDropdown(
                 label = "Model",
@@ -289,18 +305,6 @@ fun SettingsScreen(
                     options = OPENAI_REASONING_EFFORT_LEVELS,
                     selectedOption = settings.openAiReasoningEffort,
                     onOptionSelected = { viewModel.setOpenAiReasoningEffort(it) }
-                )
-            }
-            
-            // API Provider - apply immediately, show display names
-            if (configuredProviders.isNotEmpty()) {
-                SettingsSegmentedButton(
-                    label = "API Provider",
-                    options = configuredProviders.map { it.getDisplayName() },
-                    selectedOption = getProviderDisplayName(settings.apiProvider),
-                    onOptionSelected = { displayName ->
-                        viewModel.setApiProvider(getProviderEnumName(displayName))
-                    }
                 )
             }
             
@@ -483,13 +487,6 @@ fun SettingsScreen(
                         options = transcriptionModels,
                         selectedOption = settings.transcriptionModel,
                         onOptionSelected = { viewModel.setTranscriptionModel(it) }
-                    )
-                    
-                    SettingsTextField(
-                        label = "Transcription Language (ISO-639-1)",
-                        value = transcriptionLanguage,
-                        onValueChange = { transcriptionLanguage = it },
-                        hint = "e.g., de, en, fr"
                     )
                     
                     SettingsTextField(

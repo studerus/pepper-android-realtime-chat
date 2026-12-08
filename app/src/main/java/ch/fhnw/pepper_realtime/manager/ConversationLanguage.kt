@@ -26,6 +26,14 @@ enum class ConversationLanguage(val code: String, val displayName: String, priva
             else -> code
         }
 
+    // ISO-639-1 code for OpenAI Realtime input audio transcription (null = auto-detect).
+    val openAiTranscriptionLanguage: String?
+        get() = when (this) {
+            NONE -> null
+            SWISS_GERMAN -> "de"
+            else -> code
+        }
+
     companion object {
         fun fromCode(code: String?): ConversationLanguage = entries.find { it.code == code } ?: ENGLISH
 

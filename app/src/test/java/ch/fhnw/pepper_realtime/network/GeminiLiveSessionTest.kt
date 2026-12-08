@@ -455,6 +455,36 @@ class GeminiLiveSessionTest {
         assertTrue(openAiTools.contains("search_internet"))
     }
 
+    @Test
+    fun `OpenAI transcription language follows preferred conversation language`() {
+        val registry = mock<ToolRegistry>()
+        whenever(registry.buildToolsDefinitionForAzure(any(), any())).thenReturn(JSONArray())
+        setField("toolRegistry", registry)
+        setField("toolContext", mock<ToolContext>())
+        whenever(settings.apiProviderEnum).thenReturn(RealtimeApiProvider.OPENAI_DIRECT)
+        whenever(settings.model).thenReturn("gpt-realtime-2.1")
+        whenever(settings.voice).thenReturn("ash")
+        whenever(settings.isUsingRealtimeAudioInput).thenReturn(true)
+        whenever(settings.turnDetectionType).thenReturn("server_vad")
+        whenever(settings.transcriptionModel).thenReturn("gpt-transcribe")
+        whenever(settings.noiseReduction).thenReturn("off")
+        val payloadMethod = RealtimeSessionManager::class.java
+            .getDeclaredMethod("createSessionUpdatePayload", String::class.java)
+            .apply { isAccessible = true }
+
+        fun transcriptionObj(): JSONObject = (payloadMethod.invoke(session, "test") as JSONObject)
+            .getJSONObject("session").getJSONObject("audio").getJSONObject("input").getJSONObject("transcription")
+
+        whenever(settings.preferredConversationLanguage).thenReturn("gsw")
+        assertEquals("de", transcriptionObj().getString("language"))
+
+        whenever(settings.preferredConversationLanguage).thenReturn("fr")
+        assertEquals("fr", transcriptionObj().getString("language"))
+
+        whenever(settings.preferredConversationLanguage).thenReturn("none")
+        assertFalse(transcriptionObj().has("language"))
+    }
+
     private fun setupPayload(): JSONObject = RealtimeSessionManager::class.java
         .getDeclaredMethod("createGoogleSetupPayload").apply { isAccessible = true }
         .invoke(session).let { (it as JSONObject).getJSONObject("setup") }

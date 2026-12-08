@@ -139,24 +139,21 @@ class ApiKeyManager @Inject constructor(context: Context) {
     fun getConfiguredProviders(): Array<RealtimeApiProvider> {
         val configured = mutableListOf<RealtimeApiProvider>()
 
-        // Check Azure OpenAI
-        if (isValidKey(azureOpenAiKey) && isValidKey(azureOpenAiEndpoint)) {
-            configured.add(RealtimeApiProvider.AZURE_OPENAI)
+        // Preferred settings order: Google, OpenAI, x.ai, Azure
+        if (isValidKey(googleApiKey)) {
+            configured.add(RealtimeApiProvider.GOOGLE_GEMINI)
         }
 
-        // Check OpenAI Direct
         if (isValidKey(openAiApiKey)) {
             configured.add(RealtimeApiProvider.OPENAI_DIRECT)
         }
 
-        // Check x.ai
         if (isValidKey(xaiApiKey)) {
             configured.add(RealtimeApiProvider.XAI)
         }
 
-        // Check Google Gemini
-        if (isValidKey(googleApiKey)) {
-            configured.add(RealtimeApiProvider.GOOGLE_GEMINI)
+        if (isValidKey(azureOpenAiKey) && isValidKey(azureOpenAiEndpoint)) {
+            configured.add(RealtimeApiProvider.AZURE_OPENAI)
         }
 
         return configured.toTypedArray()

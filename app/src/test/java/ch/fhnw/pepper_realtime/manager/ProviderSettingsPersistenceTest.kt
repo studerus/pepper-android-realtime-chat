@@ -111,4 +111,9 @@ class ProviderSettingsPersistenceTest {
         repo.resetToDefaults()
         assertEquals(true, repo.googleSearchGrounding)
     }
+
+    @Test fun `transcription model defaults to gpt-transcribe`() {
+        val repo = repository()
+        assertEquals("gpt-transcribe", repo.transcriptionModel)
+    }
 }

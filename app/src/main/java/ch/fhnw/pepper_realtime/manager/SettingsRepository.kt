@@ -193,7 +193,7 @@ class SettingsRepository private constructor(
 
     // Realtime API Settings
     var transcriptionModel: String
-        get() = settings.getString(KEY_TRANSCRIPTION_MODEL, "whisper-1") ?: "whisper-1"
+        get() = settings.getString(KEY_TRANSCRIPTION_MODEL, "gpt-transcribe") ?: "gpt-transcribe"
         set(value) = settings.edit().putString(KEY_TRANSCRIPTION_MODEL, value).apply()
 
     var transcriptionLanguage: String
