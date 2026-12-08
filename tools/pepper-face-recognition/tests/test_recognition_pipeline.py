@@ -7,6 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import face_recognition_server as server
+import recognize_face as cli_recog
 from face_tracker import FaceTracker, calculate_signature
 
 
@@ -94,6 +95,58 @@ class RecognitionMatchingTest(unittest.TestCase):
         self.assertAlmostEqual(231.0, float(refined[4]))  # right eye x: 150 + 81
         self.assertAlmostEqual(174.0, float(refined[5]))  # right eye y: 90 + 84
 
+    def test_high_similarity_tie_returns_unknown_regardless_of_db_order(self):
+        # Two people both reach ~0.60 similarity -> must stay Unknown in both DB orders
+        a_enc = unit_vec(0.60, 0.80, 0.0, 0.0)
+        b_enc = unit_vec(0.60, 0.0, 0.80, 0.0)
+        query = unit_vec(1.0, 0.0, 0.0, 0.0)
+
+        for names, encs in [(["Alice", "Bob"], [a_enc, b_enc]), (["Bob", "Alice"], [b_enc, a_enc])]:
+            centroids = server.build_person_centroids(names, encs)
+            name, score, _, ambiguous = server.match_embedding(
+                query, names, encs, centroids, threshold=0.42, margin=0.05
+            )
+            self.assertAlmostEqual(0.60, score, places=3)
+            self.assertEqual("Unknown", name)
+            self.assertTrue(ambiguous)
+
+    def test_vga_landmark_refinement_rejects_neighbor_face_and_keeps_original(self):
+        image = np.zeros((480, 640, 3), dtype=np.uint8)
+        # Original target at x=200..300, y=140..240; ROI starts at rx1=150, ry1=90
+        target_face = np.array([200, 140, 100, 100, 225, 170, 275, 170, 250, 195, 235, 215, 265, 215, 0.9], dtype=np.float32)
+        # Only a neighboring face near the right edge of the ROI (full coords x=300..390 -> 0 IoU)
+        neighbor_in_roi = np.array([[150, 50, 90, 90, 170, 75, 210, 75, 190, 95, 175, 115, 205, 115, 0.99]], dtype=np.float32)
+
+        with patch.object(server, "DETECTOR", object()), \
+                patch.object(server, "detect_faces", return_value=neighbor_in_roi):
+            refined = server.refine_face_landmarks(image, target_face)
+
+        self.assertTrue(np.array_equal(target_face, refined))
+
+    def test_recognize_process_and_cli_enforce_same_detection_threshold(self):
+        image = np.zeros((480, 640, 3), dtype=np.uint8)
+        weak_face = np.array([[100, 100, 80, 80, 120, 125, 160, 125, 140, 145, 125, 160, 155, 160, 0.55]], dtype=np.float32)
+
+        # /recognize path filters out 0.55 when DETECTION_THRESHOLD is 0.70
+        with patch.object(server, "DETECTION_THRESHOLD", 0.70), \
+                patch.object(server, "detect_faces", return_value=weak_face), \
+                patch.object(server, "get_cached_encodings", return_value=([], [], {})), \
+                patch.object(server, "encode_face") as encode_mock:
+            self.assertEqual([], server.recognize_process(image))
+            encode_mock.assert_not_called()
+
+        # CLI recognize_faces path also filters out 0.55 when CONFIDENCE_THRESHOLD is 0.70
+        detector = unittest.mock.Mock()
+        detector.detect.return_value = (1, weak_face)
+        recognizer = unittest.mock.Mock()
+        with patch.object(cli_recog, "CONFIDENCE_THRESHOLD", 0.70), \
+                patch.object(cli_recog, "get_face_models", return_value=(detector, recognizer)), \
+                patch.object(cli_recog, "get_all_encodings", return_value=([], [])):
+            results, err = cli_recog.recognize_faces(image)
+            self.assertIsNone(err)
+            self.assertEqual([], results)
+            recognizer.alignCrop.assert_not_called()
+
     def test_ws_list_faces_handles_dict_from_database(self):
         with patch.object(server, "list_faces", return_value={"Alice": 3, "Bob": 1}):
             result = server.ws_list_faces()
@@ -119,10 +172,58 @@ class TrackerVotingAndStabilityTest(unittest.TestCase):
         tracker.set_recognition_result(tid, "Alice", 0.48, threshold=0.42)
         self.assertEqual("Alice", tracker.tracks[tid].name)
 
-        # Strong match (>= 0.42 + 0.12 = 0.54) confirms immediately on another track
+        # Strong match (>= 0.42 + 0.12 = 0.54) with clear margin confirms immediately on another track
         tid2 = self._create_confirmed_track(tracker, left=240, right=280)
-        tracker.set_recognition_result(tid2, "Bob", 0.62, threshold=0.42)
+        tracker.set_recognition_result(tid2, "Bob", 0.62, threshold=0.42, margin_gap=0.20)
         self.assertEqual("Bob", tracker.tracks[tid2].name)
+
+    def test_high_similarity_with_narrow_margin_requires_second_vote(self):
+        tracker = FaceTracker(confirm_count=2)
+        tid = self._create_confirmed_track(tracker)
+
+        # High similarity (0.60) but narrow gap (0.06 < 0.10) must NOT fast-accept on 1 frame
+        tracker.set_recognition_result(tid, "Alice", 0.60, threshold=0.42, margin_gap=0.06)
+        self.assertEqual("Unknown", tracker.tracks[tid].name)
+
+        # Second agreeing frame confirms Alice
+        tracker.set_recognition_result(tid, "Alice", 0.61, threshold=0.42, margin_gap=0.06)
+        self.assertEqual("Alice", tracker.tracks[tid].name)
+
+    def test_low_confidence_name_clears_after_three_consecutive_unknowns(self):
+        tracker = FaceTracker(confirm_count=2)
+        tid = self._create_confirmed_track(tracker)
+
+        # Confirm moderate-confidence match (0.46) with two votes
+        tracker.set_recognition_result(tid, "Alice", 0.46, threshold=0.42)
+        tracker.set_recognition_result(tid, "Alice", 0.46, threshold=0.42)
+        self.assertEqual("Alice", tracker.tracks[tid].name)
+
+        # 1st and 2nd Unknown are tolerated (isolated bad frames)
+        tracker.set_recognition_result(tid, "Unknown", 0.10, threshold=0.42)
+        tracker.set_recognition_result(tid, "Unknown", 0.10, threshold=0.42)
+        self.assertEqual("Alice", tracker.tracks[tid].name)
+
+        # 3rd consecutive Unknown revokes the low-confidence name
+        tracker.set_recognition_result(tid, "Unknown", 0.10, threshold=0.42)
+        self.assertEqual("Unknown", tracker.tracks[tid].name)
+        self.assertEqual(0.0, tracker.tracks[tid].confidence)
+
+    def test_occluded_track_is_not_queued_for_recognition_with_stale_bbox(self):
+        tracker = FaceTracker(confirm_count=2, recognition_cooldown_ms=0)
+        faces = [{'location': {'left': 140, 'right': 180, 'top': 80, 'bottom': 120}}]
+        tracker.update(faces, 320, 240, 0, 0)
+        tracker.update(faces, 320, 240, 0, 0)
+        tid, = tracker.tracks
+        self.assertIn(tid, tracker.get_tracks_needing_recognition(0.42))
+
+        # Next frame: person is occluded (no detection) -> track stays active, but must NOT be queued
+        tracker.update([], 320, 240, 0, 0)
+        self.assertIn(tid, tracker.tracks)
+        self.assertEqual([], tracker.get_tracks_needing_recognition(0.42))
+
+        # Person reappears in frame -> eligible again
+        tracker.update(faces, 320, 240, 0, 0)
+        self.assertIn(tid, tracker.get_tracks_needing_recognition(0.42))
 
     def test_name_conflict_preserves_higher_confidence_owner(self):
         tracker = FaceTracker(confirm_count=2)

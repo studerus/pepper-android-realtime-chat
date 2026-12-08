@@ -238,17 +238,36 @@ def match_embedding(encoding, known_names, known_encodings, centroids, threshold
 
     ranked = sorted(all_scores.items(), key=lambda item: item[1], reverse=True)
     top_name, best_score = ranked[0]
-    second_score = ranked[1][1] if len(ranked) > 1 else -1.0
+    second_score = ranked[1][1] if len(ranked) > 1 else None
+    margin_gap = (best_score - second_score) if second_score is not None else None
 
     ambiguous = False
     best_name = "Unknown"
     if best_score >= threshold:
-        if len(ranked) > 1 and (best_score - second_score) < margin and best_score < (threshold + 0.15):
+        # Always require a margin over the runner-up (even at high absolute similarity)
+        # so equal or near-equal scores never depend on database ordering.
+        if margin_gap is not None and margin_gap < margin:
             ambiguous = True
         else:
             best_name = top_name
 
     return best_name, best_score, all_scores, ambiguous
+
+
+def _box_iou(box_a, box_b):
+    """Compute IoU between two (x, y, w, h) bounding boxes."""
+    ax1, ay1, aw, ah = box_a
+    bx1, by1, bw, bh = box_b
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    iw, ih = max(0.0, ix2 - ix1), max(0.0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0.0:
+        return 0.0
+    union = (aw * ah) + (bw * bh) - inter
+    return inter / union if union > 0.0 else 0.0
 
 
 def assess_recognition_quality(image, raw_face, min_face_px_vga=40, max_yaw_ratio=0.65, min_blur_var=25.0):
@@ -317,18 +336,33 @@ def refine_face_landmarks(image, raw_face):
     if roi_faces is None or len(roi_faces) == 0:
         return raw_face
 
-    target_cx = (x + w * 0.5) - rx1
-    target_cy = (y + h * 0.5) - ry1
+    target_cx = x + w * 0.5
+    target_cy = y + h * 0.5
+    orig_box = (x, y, w, h)
+    max_center_dist = 0.35 * max(w, h)
     best_face = None
-    best_dist = float('inf')
+    best_key = (-1.0, float('-inf'))  # maximize (iou, -center_dist)
     for rf in roi_faces:
         if float(rf[-1]) < max(0.50, DETECTION_THRESHOLD - 0.15):
             continue
-        fcx = float(rf[0]) + float(rf[2]) * 0.5
-        fcy = float(rf[1]) + float(rf[3]) * 0.5
-        dist = math.hypot(fcx - target_cx, fcy - target_cy)
-        if dist < best_dist:
-            best_dist = dist
+        fx, fy = float(rf[0]) + rx1, float(rf[1]) + ry1
+        fw, fh = float(rf[2]), float(rf[3])
+        if w <= 0 or h <= 0 or fw <= 0 or fh <= 0:
+            continue
+        # Reject neighboring faces: require matching scale, center proximity, and IoU overlap
+        scale_w = fw / w
+        scale_h = fh / h
+        if not (0.65 <= scale_w <= 1.55 and 0.65 <= scale_h <= 1.55):
+            continue
+        center_dist = math.hypot((fx + fw * 0.5) - target_cx, (fy + fh * 0.5) - target_cy)
+        if center_dist > max_center_dist:
+            continue
+        iou = _box_iou(orig_box, (fx, fy, fw, fh))
+        if iou < 0.40:
+            continue
+        key = (iou, -center_dist)
+        if key > best_key:
+            best_key = key
             best_face = rf
 
     if best_face is None:
@@ -362,9 +396,11 @@ def recognition_thread_loop():
             track_id, image, raw_face = task
             try:
                 threshold = get_recognition_threshold()
-                name, confidence, duration = recognize_single_face(image, raw_face)
+                name, confidence, margin_gap, duration = recognize_single_face_detailed(image, raw_face)
                 with TRACKER_LOCK:
-                    TRACKER.set_recognition_result(track_id, name, confidence, threshold=threshold)
+                    TRACKER.set_recognition_result(
+                        track_id, name, confidence, threshold=threshold, margin_gap=margin_gap
+                    )
             except Exception as e:
                 print(f"[Recognition] Error: {e}")
         else:
@@ -800,12 +836,12 @@ def detect_faces_only(image, scale_x=1.0, scale_y=1.0):
     return results
 
 
-def recognize_single_face(image, raw_face):
+def recognize_single_face_detailed(image, raw_face):
     """
     Recognize a single face given the raw detector output (with landmarks).
     Refines landmarks on the full-resolution VGA ROI before SFace alignment and uses
     cosine similarity (FR_COSINE equivalent) with per-person centroids and margin check.
-    Returns (name, confidence, duration_ms).
+    Returns (name, confidence, margin_gap, duration_ms).
     """
     t_start = time.time()
     
@@ -813,11 +849,11 @@ def recognize_single_face(image, raw_face):
     known_names, known_encodings, centroids = get_cached_encodings()
     
     if len(known_encodings) == 0:
-        return "Unknown", 0.0, 0
+        return "Unknown", 0.0, None, 0
     
     if raw_face is None:
         print("[Recognition] Error: raw_face is None")
-        return "Unknown", 0.0, 0
+        return "Unknown", 0.0, None, 0
     
     try:
         refined_face = refine_face_landmarks(image, raw_face)
@@ -827,6 +863,8 @@ def recognize_single_face(image, raw_face):
         best_name, best_score, all_scores, ambiguous = match_embedding(
             encoding, known_names, known_encodings, centroids, threshold
         )
+        ranked_scores = sorted(all_scores.values(), reverse=True)
+        margin_gap = (ranked_scores[0] - ranked_scores[1]) if len(ranked_scores) > 1 else None
         
         duration = (time.time() - t_start) * 1000
         
@@ -835,11 +873,17 @@ def recognize_single_face(image, raw_face):
         print(f"[Recognition] {duration:.0f}ms | Similarities: {scores_str} | Best: {best_name} (sim={best_score:.3f}, thr={threshold:.2f}){amb_note}")
         
         confidence = max(0.0, min(1.0, float(best_score))) if best_score > 0.0 else 0.0
-        return best_name, confidence, duration
+        return best_name, confidence, margin_gap, duration
         
     except Exception as e:
         print(f"[Recognition] Error: {e}")
-        return "Unknown", 0.0, 0
+        return "Unknown", 0.0, None, 0
+
+
+def recognize_single_face(image, raw_face):
+    """Backward-compatible wrapper returning (name, confidence, duration_ms)."""
+    name, confidence, _, duration = recognize_single_face_detailed(image, raw_face)
+    return name, confidence, duration
 
 
 class TrackingTiming:
@@ -1116,6 +1160,8 @@ def recognize_process(image):
     threshold = get_recognition_threshold()
     
     for face_idx, face in enumerate(faces):
+        if float(face[-1]) < DETECTION_THRESHOLD:
+            continue
         encoding = encode_face(image, face)
         
         name = "Unknown"

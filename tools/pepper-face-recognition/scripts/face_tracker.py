@@ -42,8 +42,10 @@ MATCH_THRESHOLD = 30.0  # Fallback max cost (dynamic limit derived from max_angl
 # Multi-frame recognition voting defaults
 RECOGNITION_VOTES_REQUIRED = 2
 RECOGNITION_FAST_ACCEPT_MARGIN = 0.12   # similarity >= threshold + 0.12 confirms on 1 frame
+RECOGNITION_FAST_ACCEPT_GAP = 0.10      # runner-up gap required for 1-frame fast-accept
 RECOGNITION_REVERIFY_MARGIN = 0.15      # names below threshold + 0.15 may re-verify periodically
 RECOGNITION_REVERIFY_INTERVAL_MS = 5000
+RECOGNITION_UNKNOWN_CLEAR_COUNT = 3     # consecutive Unknown results to clear a low-confidence name
 RECOGNITION_CONFIRM_COOLDOWN_MS = 400   # fast retry while collecting 2nd confirmation vote
 RECOGNITION_CONFLICT_MARGIN = 0.05      # new track must beat existing confidence by +0.05 to take over name
 
@@ -287,6 +289,7 @@ class FaceTracker:
         
         self.last_update_time = time.time()
         self.observed_ids = set()
+        self.matched_ids = set()
         self.cam_offsets = DEFAULT_OFFSETS
     
     def set_camera_offsets(self, offsets):
@@ -619,19 +622,20 @@ class FaceTracker:
                         del self.tracks[tid]
                         print(f"[Tracker] Track {tid} lost")
 
+        self.matched_ids = set(assigned_tracks)
         self.observed_ids = assigned_tracks if pose_observed else set()
         return list(self.tracks.values())
 
     # Passthrough methods needed by server
     def get_tracks_needing_recognition(self, recognition_threshold: float = 0.42):
-        """Return track IDs needing recognition, sorted by oldest attempt first (fair rotation)."""
+        """Return track IDs observed in the current frame that need recognition, oldest first."""
         now_ms = int(time.time() * 1000)
         res = []
         for tid in list(self.pending_recognition):
-            if tid in self.tracks and now_ms >= self.tracks[tid].next_recognition_allowed_ms:
+            if tid in self.tracks and tid in self.matched_ids and now_ms >= self.tracks[tid].next_recognition_allowed_ms:
                 res.append(tid)
         for tid, t in self.tracks.items():
-            if tid in res or now_ms < t.next_recognition_allowed_ms:
+            if tid in res or tid not in self.matched_ids or now_ms < t.next_recognition_allowed_ms:
                 continue
             if t.name == "Unknown":
                 # Use short cooldown while collecting a 2nd confirmation vote for a candidate
@@ -661,7 +665,7 @@ class FaceTracker:
             now_ms = int(time.time() * 1000)
             self.tracks[tid].next_recognition_allowed_ms = now_ms + retry_delay_ms
 
-    def set_recognition_result(self, tid, name, conf, threshold: float = 0.42):
+    def set_recognition_result(self, tid, name, conf, threshold: float = 0.42, margin_gap: Optional[float] = None):
         if tid not in self.tracks:
             return
 
@@ -676,12 +680,22 @@ class FaceTracker:
             track.recognition_votes = track.recognition_votes[-5:]
 
         if name == "Unknown":
+            # Tolerate isolated bad frames, but revoke a low-confidence assignment
+            # after repeated consecutive Unknown re-verifications.
+            if (track.name != "Unknown"
+                    and track.confidence < (threshold + RECOGNITION_REVERIFY_MARGIN)
+                    and len(track.recognition_votes) >= RECOGNITION_UNKNOWN_CLEAR_COUNT
+                    and all(n == "Unknown" for n, _ in track.recognition_votes[-RECOGNITION_UNKNOWN_CLEAR_COUNT:])):
+                print(f"[Tracker] Clearing low-confidence name '{track.name}' on track {tid} after {RECOGNITION_UNKNOWN_CLEAR_COUNT} consecutive Unknown results")
+                track.name = "Unknown"
+                track.confidence = 0.0
             track.next_recognition_allowed_ms = now_ms + self.recognition_cooldown_ms
             return
 
-        # Decide whether to accept immediately (high confidence) or require multi-frame consensus
+        # Fast-accept requires BOTH strong absolute similarity AND a clear gap to the runner-up.
         recent_same = [c for n, c in track.recognition_votes[-3:] if n == name]
-        fast_accept = conf >= (threshold + RECOGNITION_FAST_ACCEPT_MARGIN)
+        clear_margin = (margin_gap is None) or (margin_gap >= RECOGNITION_FAST_ACCEPT_GAP)
+        fast_accept = conf >= (threshold + RECOGNITION_FAST_ACCEPT_MARGIN) and clear_margin
         consensus_met = len(recent_same) >= RECOGNITION_VOTES_REQUIRED
 
         if not fast_accept and not consensus_met:

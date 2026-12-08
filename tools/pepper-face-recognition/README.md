@@ -321,9 +321,9 @@ All settings can be changed via WebSocket or HTTP and are applied immediately. A
 
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
-| `detection_threshold` | 0.85 | 0.5-0.99 | Min confidence for face detection (filters blur/noise) |
-| `recognition_threshold` | 0.65 | 0.3-0.9 | Cosine distance threshold (lower = stricter) |
-| `recognition_cooldown_ms` | 2000 | 1000-10000 | Time between recognition attempts per track |
+| `detection_threshold` | 0.70 | 0.5-0.99 | Min confidence for face detection (filters blur/noise) |
+| `recognition_threshold` | 0.42 | 0.25-0.75 | Min cosine similarity threshold (higher = stricter, SFace ref: 0.36) |
+| `recognition_cooldown_ms` | 1500 | 1000-10000 | Time between recognition attempts per track |
 | `max_angle_distance` | 15.0 | 5-30 | Max angle movement to match same person (degrees) |
 | `track_timeout_ms` | 3000 | 1000-10000 | Time before removing lost tracks |
 | `confirm_count` | 2 | 1-10 | Detections needed before track is confirmed |

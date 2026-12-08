@@ -988,7 +988,7 @@ Configure perception parameters in real-time. A "Reset to Defaults" button resto
 - **Detection Confidence** (0.5-0.99) - Min confidence for face detection (filters blur/noise)
 
 **Recognition:**
-- **Recognition Threshold** (0.3-0.9) - Lower = stricter matching
+- **Recognition Threshold** (0.25-0.75) - Min cosine similarity (higher = stricter, SFace ref: 0.36)
 - **Recognition Cooldown** (1-10s) - Time between recognition attempts
 
 **Tracker:**

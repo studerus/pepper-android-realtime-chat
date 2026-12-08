@@ -135,6 +135,8 @@ def recognize_faces(image):
     known_names, known_encodings = get_all_encodings()
     
     for face in faces:
+        if float(face[-1]) < CONFIDENCE_THRESHOLD:
+            continue
         # Align and extract feature
         aligned_face = recognizer.alignCrop(image, face)
         encoding = recognizer.feature(aligned_face)
