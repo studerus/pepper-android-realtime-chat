@@ -477,11 +477,18 @@ class CameraHandler(BaseHTTPRequestHandler):
             try:
                 # Use internal sync logic
                 frame = get_synchronized_frame()
+                selected_at = time.time()
                 
                 head = frame.get('head')
                 rgb = frame.get('rgb')
                 
-                head_json = json.dumps(head) if head else "{}"
+                # Keep the cached capture time, not the time of this HTTP request.
+                metadata = dict(head or {})
+                metadata["daemon_frame_at"] = frame.get("timestamp")
+                metadata["frame_selected_at"] = selected_at
+                if rgb:
+                    metadata["image_timestamp"] = rgb.get("timestamp")
+                head_json = json.dumps(metadata)
                 head_len = len(head_json)
                 
                 rgb_data = ""

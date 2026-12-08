@@ -31,6 +31,8 @@ import uuid
 from contextlib import closing
 import http.client
 import mmap
+import ipaddress
+import math
 from concurrent.futures import ThreadPoolExecutor
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -1077,7 +1079,59 @@ def enrollment_request(action, params):
     return {"ok": True}
 
 
+def tablet_camera_allowed(local, peer):
+    return local == "198.18.0.1" and ipaddress.ip_address(peer) in ipaddress.ip_network("198.18.0.0/24")
+
+
+def head_age_ms(selected, origin):
+    if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (selected, origin)):
+        return None
+    elapsed = selected - origin
+    # A sensor on a different time base (or a head clock adjustment) is not a latency.
+    return round(elapsed * 1000) if 0 <= elapsed <= 60 else None
+
+
+def live_camera_jpeg():
+    # Separate loopback connection: never consume the tracking reader's sequence/connection.
+    with closing(http.client.HTTPConnection(CAMERA_DAEMON_HOST, CAMERA_DAEMON_PORT, timeout=0.35)) as conn:
+        frame = get_synchronized_frame_http(conn)
+    if not frame or frame.get("rgb_image") is None:
+        return None
+    head = frame["head"]
+    stamp = head.get("image_timestamp")
+    # Older daemons supply only the sensor timestamp. Fail closed if not on the head's wall clock.
+    published = head.get("daemon_frame_at", stamp)
+    if not isinstance(stamp, (float, int)) or not math.isfinite(stamp) or stamp <= 0:
+        return None
+    wall_now = time.time()
+    mono_now = time.monotonic()
+    if not isinstance(published, (float, int)) or not 0 <= wall_now - published <= 0.5:
+        return None
+    image = frame["rgb_image"]
+    height, width = image.shape[:2]
+    scale = min(1.0, 512.0 / max(width, height))
+    if scale < 1:
+        image = cv2.resize(image, (max(1, round(width * scale)), max(1, round(height * scale))),
+                           interpolation=cv2.INTER_AREA)
+    ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 70])
+    if not ok:
+        return None
+    selected = head.get("frame_selected_at")
+    age = head_age_ms(selected, stamp)
+    if (age is None and isinstance(selected, (int, float)) and
+            published <= selected <= wall_now and wall_now - selected <= 0.5):
+        # Pepper also supplies V4L2 timestamps relative to boot. Translate the
+        # daemon's selection instant onto the head's monotonic clock, not the tablet's.
+        age = head_age_ms(mono_now - (wall_now - selected), stamp)
+    return (int(stamp * 1000000), jpeg.tobytes(), age,
+            head_age_ms(selected, head.get("daemon_frame_at")))
+
+
 class FaceHandler(BaseHTTPRequestHandler):
+
+    def log_request(self, code="-", size="-"):
+        if getattr(self, "path", None) != "/camera/live.jpg":
+            super().log_request(code, size)
     
     def _send_json(self, data, code=200):
         self.send_response(code)
@@ -1102,7 +1156,31 @@ class FaceHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
         
-        if parsed.path == '/people':
+        if parsed.path == '/camera/live.jpg':
+            if not tablet_camera_allowed(self.connection.getsockname()[0], self.client_address[0]):
+                self.send_error(403)
+                return
+            snapshot = live_camera_jpeg()
+            if snapshot is None:
+                self.send_response(503)
+                self.end_headers()
+                return
+            stamp, jpeg, frame_age, cache_age = snapshot
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            # BaseHTTPRequestHandler closes this HTTP/1.0 connection after the JPEG.
+            self.send_header("Connection", "close")
+            self.send_header("Content-Length", str(len(jpeg)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Id", str(stamp))
+            if frame_age is not None:
+                self.send_header("X-Frame-Age-Ms", str(frame_age))
+            if cache_age is not None:
+                self.send_header("X-Cache-Age-Ms", str(cache_age))
+            self.end_headers()
+            self.wfile.write(jpeg)
+
+        elif parsed.path == '/people':
             # Return cached data from background tracking (instant response)
             self._send_json({
                 'people': CACHED_PEOPLE,

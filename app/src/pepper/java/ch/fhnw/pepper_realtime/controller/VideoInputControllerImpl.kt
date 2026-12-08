@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 
 /**
  * Pepper implementation of VideoInputController.
- * Uses Pepper's head camera via QiSDK TakePicture API for video streaming to Gemini Live API.
+ * Uses the head camera daemon, with QiSDK capture for directed views or unavailable frames.
  *
  * Captures frames at 1 FPS and sends them via realtimeInput.video format.
  */
@@ -95,22 +95,19 @@ class VideoInputControllerImpl @Inject constructor(
         streamingJob = serviceScope.launch {
             Log.i(TAG, "Streaming loop started")
             
-            // Build TakePicture action on IO thread to avoid NetworkOnMainThreadException
-            val action = try {
-                TakePictureBuilder.with(qiContext).build()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ensureActive()
-                Log.e(TAG, "Failed to build TakePicture action", e)
-                setStreaming(false)
-                return@launch
-            }
+            val head = HeadVideoClient()
+            val action by lazy { TakePictureBuilder.with(qiContext).build() }
             
             while (isActive && _isStreaming.value) {
                 val start = SystemClock.elapsedRealtime()
                 try {
-                    captureAndSendFrame(action, start)
+                    val requests = gazeFrames.beginningCapture()
+                    val frame = head.next(directed = requests.isNotEmpty())
+                    ensureActive()
+                    if (frame == null || !sendHeadFrame(frame, start)) {
+                        if (frame != null) head.backOff()
+                        captureAndSendFrame(action, start, requests)
+                    }
                 } catch (e: CancellationException) {
                     Log.d(TAG, "Streaming loop cancelled")
                     break
@@ -125,8 +122,27 @@ class VideoInputControllerImpl @Inject constructor(
         }
     }
 
-    private suspend fun captureAndSendFrame(action: TakePicture, start: Long) {
-        val requests = gazeFrames.beginningCapture()
+    private suspend fun sendHeadFrame(frame: HeadVideoFrame, start: Long): Boolean {
+        val fetched = SystemClock.elapsedRealtime()
+        val jpeg = frame.jpeg
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        if (bounds.outMimeType != "image/jpeg" || bounds.outWidth !in 1..PepperStreamFrame.MAX_DIMENSION ||
+            bounds.outHeight !in 1..PepperStreamFrame.MAX_DIMENSION) return false
+        val preview = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return false
+        val base64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+        currentCoroutineContext().ensureActive()
+        _currentFrame.value = preview
+        val sent = sessionManager.sendGoogleMediaFrame(base64, "image/jpeg")
+        Log.d("VideoTiming", "source=head start_ms=$start fetch_ms=${fetched - start} " +
+            "head_frame_age_ms=${frame.frameAgeMs ?: "na"} head_cache_age_ms=${frame.cacheAgeMs ?: "na"} " +
+            "total_ms=${SystemClock.elapsedRealtime() - start} sent=$sent")
+        // A failed WebSocket send does not warrant taking a second picture.
+        return true
+    }
+
+    private suspend fun captureAndSendFrame(action: TakePicture, start: Long, requests: List<CompletableDeferred<String?>>) {
+        val captureStart = SystemClock.elapsedRealtime()
         val handle = action.run()
         val captured = SystemClock.elapsedRealtime()
         currentCoroutineContext().ensureActive()
@@ -160,7 +176,7 @@ class VideoInputControllerImpl @Inject constructor(
             else -> "not_sent"
         }
         val end = SystemClock.elapsedRealtime()
-        Log.d("VideoTiming", "start_ms=$start capture_ms=${captured - start} copy_ms=${copied - captured} " +
+        Log.d("VideoTiming", "source=qisdk start_ms=$start capture_ms=${captured - captureStart} copy_ms=${copied - captured} " +
             "decode_ms=${decoded - copied} prepare_send_ms=${end - decoded} total_ms=${end - start} " +
             "sample=${options.inSampleSize} output=${optimized.width}x${optimized.height} route=$route")
     }

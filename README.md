@@ -546,6 +546,23 @@ The default for new Google configurations is `gemini-4-live`. Existing saved mod
 - **Voice Selection**: The app offers 30 preset voices, including Puck, Charon, Kore, Fenrir and Aoede. It does not list Gemini 4 Live's full voice catalog.
 - **Note**: Gemini 4 Live uses the `v1beta` WebSocket API; older models retain `v1alpha`. See Google's [Live API capabilities](https://ai.google.dev/gemini-api/docs/live-api/capabilities) for incremental updates and model differences.
 
+On Pepper, the stream targets one frame per second. With the updated head scripts installed, the
+tablet requests the latest top-camera JPEG from the perception server over the internal tablet
+link. The camera daemon stays on loopback; the server encodes images on demand without saving
+them. Old or unavailable servers, stale frames and invalid images fall back to QiSDK, with a
+new server attempt after 30 seconds. Directed looks always use a fresh QiSDK capture after
+alignment. The standalone phone camera is unchanged.
+
+For hardware verification, enable the stream and check `adb logcat -s VideoTiming:D` for
+`source=head`. A directed look should show `source=qisdk` and `route=gaze`, followed by
+head frames again. With the head service stopped, the stream should continue with QiSDK.
+On `source=head` lines, `head_frame_age_ms` measures sensor capture to frame selection on
+the head; `head_cache_age_ms` measures only the time from cache publication to selection.
+The latter is part of the former, not an additional delay. Both exclude JPEG encoding and
+transfer. Both wall-clock and boot-relative sensor timestamps are supported using the head's
+own clocks. `fetch_ms` is the separate tablet-side request duration. Missing or implausible
+timestamps (including an unrecognized sensor clock or a delta over 60 seconds) appear as `na`.
+
 To measure [Proactive Video](https://aistudio.google.com/docs/live-api/capabilities#proactive-video), run
 `python tools/gemini_proactive_video_ab.py --output video-usage.json` from the repository root
 (Python 3.11+, Pillow, websockets 14+, and a configured Google API key). This makes live,
