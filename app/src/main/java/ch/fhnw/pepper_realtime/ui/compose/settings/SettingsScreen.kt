@@ -111,6 +111,8 @@ private val TRANSCRIPTION_MODELS = listOf("whisper-1", "gpt-4o-mini-transcribe",
 private val TURN_DETECTION_TYPES = listOf("Server VAD", "Semantic VAD")
 private val EAGERNESS_LEVELS = listOf("Auto (Medium)", "Low (Max 8s)", "Medium (Max 4s)", "High (Max 2s)")
 private val NOISE_REDUCTION_TYPES = listOf("Off", "Near Field", "Far Field")
+private val GOOGLE_THINKING_LEVELS = listOf("minimal", "low", "medium", "high")
+private val OPENAI_REASONING_EFFORT_LEVELS = listOf("minimal", "low", "medium", "high", "xhigh")
 
 /**
  * Main Settings Screen composable that replaces view_settings.xml
@@ -261,6 +263,34 @@ fun SettingsScreen(
                 selectedOption = settings.model,
                 onOptionSelected = { viewModel.setModel(it) }
             )
+
+            // Thinking depth directly below Model selection (provider- & model-aware)
+            if (isGoogleProvider) {
+                if (isGemini31 || isGemini4Live) {
+                    SettingsDropdown(
+                        label = "Thinking Level",
+                        options = GOOGLE_THINKING_LEVELS,
+                        selectedOption = settings.googleThinkingLevel,
+                        onOptionSelected = { viewModel.setGoogleThinkingLevel(it) }
+                    )
+                } else if (!isGemini38Live) {
+                    // Gemini 2.5: thinkingBudget slider
+                    SettingsSlider(
+                        label = "Thinking Budget",
+                        value = settings.googleThinkingBudget.toFloat(),
+                        onValueChange = { viewModel.setGoogleThinkingBudget(it.toInt()) },
+                        valueRange = 0f..8192f,
+                        valueDisplay = if (settings.googleThinkingBudget == 0) "Off" else "${settings.googleThinkingBudget} tokens"
+                    )
+                }
+            } else if (!isXaiProvider && RealtimeApiProvider.isOpenAiReasoningModel(settings.model)) {
+                SettingsDropdown(
+                    label = "Reasoning Effort",
+                    options = OPENAI_REASONING_EFFORT_LEVELS,
+                    selectedOption = settings.openAiReasoningEffort,
+                    onOptionSelected = { viewModel.setOpenAiReasoningEffort(it) }
+                )
+            }
             
             // API Provider - apply immediately, show display names
             if (configuredProviders.isNotEmpty()) {
@@ -386,25 +416,6 @@ fun SettingsScreen(
                         valueRange = 100f..2000f,
                         valueDisplay = "${settings.googleSilenceDurationMs} ms"
                     )
-                    
-                    if (isGemini31 || isGemini4Live) {
-                        val thinkingLevels = listOf("minimal", "low", "medium", "high")
-                        SettingsDropdown(
-                            label = "Thinking Level",
-                            options = thinkingLevels,
-                            selectedOption = settings.googleThinkingLevel,
-                            onOptionSelected = { viewModel.setGoogleThinkingLevel(it) }
-                        )
-                    } else if (!isGemini38Live) {
-                        // Gemini 2.5: thinkingBudget slider
-                        SettingsSlider(
-                            label = "Thinking Budget",
-                            value = settings.googleThinkingBudget.toFloat(),
-                            onValueChange = { viewModel.setGoogleThinkingBudget(it.toInt()) },
-                            valueRange = 0f..8192f,
-                            valueDisplay = if (settings.googleThinkingBudget == 0) "Off" else "${settings.googleThinkingBudget} tokens"
-                        )
-                    }
 
                     // Proactive Audio - not supported in Gemini 3.1
                     if (isGemini4Live) {
@@ -466,19 +477,6 @@ fun SettingsScreen(
                 } else {
                     // OpenAI Realtime API Settings
                     SettingsSectionHeader(title = "Voice API Settings")
-
-                    // Reasoning effort - only available on reasoning-capable Realtime models
-                    // (e.g. gpt-realtime-2 / gpt-realtime-2.1). Hidden for non-reasoning models so the dropdown
-                    // doesn't show up for plain gpt-realtime / gpt-4o-realtime-preview.
-                    if (RealtimeApiProvider.isOpenAiReasoningModel(settings.model)) {
-                        val reasoningEffortLevels = listOf("minimal", "low", "medium", "high", "xhigh")
-                        SettingsDropdown(
-                            label = "Reasoning Effort",
-                            options = reasoningEffortLevels,
-                            selectedOption = settings.openAiReasoningEffort,
-                            onOptionSelected = { viewModel.setOpenAiReasoningEffort(it) }
-                        )
-                    }
 
                     SettingsDropdown(
                         label = "Transcription Model",
@@ -650,7 +648,7 @@ private fun ToolsSection(
     apiKeyManager: ApiKeyManager,
     toolRegistry: ToolRegistry,
     isGoogleProvider: Boolean = false,
-    googleSearchEnabled: Boolean = false,
+    googleSearchEnabled: Boolean = true,
     onGoogleSearchToggled: (Boolean) -> Unit = {},
     isXaiProvider: Boolean = false,
     xaiWebSearchEnabled: Boolean = true,
@@ -715,6 +713,12 @@ private fun ToolsSection(
         }
         
         // Regular client-side tools
+        val searchOverrideNotice = when {
+            isGoogleProvider && googleSearchEnabled -> "Handled by Google Search"
+            isXaiProvider && xaiWebSearchEnabled -> "Handled by Web Search"
+            else -> null
+        }
+
         toolNames.forEach { toolName ->
             val tool = remember(toolName) { toolRegistry.getOrCreateTool(toolName) }
             val description = remember(tool) {
@@ -725,7 +729,7 @@ private fun ToolsSection(
             val (apiKeyRequired, isApiKeyAvailable) = remember(toolName) {
                 when (toolName) {
                     "analyze_vision" -> "Groq" to apiKeyManager.isVisionAnalysisAvailable()
-                    "search_internet" -> "Tavily" to apiKeyManager.isInternetSearchAvailable()
+                    "search_internet" -> "Google" to apiKeyManager.isInternetSearchAvailable()
                     "get_weather" -> "OpenWeatherMap" to apiKeyManager.isWeatherAvailable()
                     "play_youtube_video" -> "YouTube" to apiKeyManager.isYouTubeAvailable()
                     else -> null to true
@@ -738,7 +742,8 @@ private fun ToolsSection(
                 isEnabled = enabledTools.contains(toolName),
                 onToggle = { onToolToggled(toolName, it) },
                 apiKeyRequired = apiKeyRequired,
-                isApiKeyAvailable = isApiKeyAvailable
+                isApiKeyAvailable = isApiKeyAvailable,
+                overrideNotice = if (toolName == "search_internet") searchOverrideNotice else null
             )
         }
     }

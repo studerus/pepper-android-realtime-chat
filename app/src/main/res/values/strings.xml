@@ -44,7 +44,7 @@
     <string name="app_paused">App paused</string>
 
     <!-- General Settings Default -->
-    <string name="openai_default_model">gpt-realtime</string>
+    <string name="openai_default_model">gpt-realtime-2.1</string>
 
     <string name="vision_context_suffix">" Context: This photo was just taken by you, the robot. If a person is visible, it's likely the user you're speaking with, so address them directly as 'you'."</string>
     

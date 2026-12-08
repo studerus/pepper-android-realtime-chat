@@ -165,11 +165,11 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
             pendingSetup = null
             if (error == null) {
                 connectionState = ConnectionState.CONNECTED
-                syncCameraContext()
                 if (updateAfterSetup) {
                     updateAfterSetup = false
                     updateSession()
                 }
+                syncCameraContext()
             } else {
                 failedSocket = detachConnection()
             }
@@ -799,7 +799,8 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         val functionDeclarations = JSONArray()
 
         // Add Google Search grounding if enabled
-        if (settingsRepository?.googleSearchGrounding == true) {
+        val googleSearchEnabled = settingsRepository?.googleSearchGrounding == true
+        if (googleSearchEnabled) {
             toolsArray.put(JSONObject().apply {
                 put("google_search", JSONObject())
             })
@@ -812,6 +813,8 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
         for (toolName in toolRegistry!!.getAllToolNames()) {
             if (toolName !in enabledTools) continue
+            // Native Google Search takes precedence over the client-side search_internet tool.
+            if (googleSearchEnabled && toolName == "search_internet") continue
 
             val tool = toolRegistry!!.getOrCreateTool(toolName) ?: continue
             if (!tool.isAvailable(toolContext!!)) continue
@@ -962,13 +965,18 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
     /**
      * Update session configuration with current settings
-     * This should be called when settings change during an active session
-     * 
-     * Note: Google Live API does not support mid-session updates.
-     * For Google, settings changes require reconnecting.
+     * This should be called when settings change during an active session.
+     *
+     * Gemini 4 Live supports mid-session prompt/tool updates via contextUpdate;
+     * older Google Live API models require reconnecting.
      */
     fun updateSession(): Unit = synchronized(connectionLock) {
-        if (connectionState == ConnectionState.CONFIGURING && settingsRepository?.apiProviderEnum?.isGoogleProvider() == false) {
+        val settings = settingsRepository
+        val isGoogle = settings?.apiProviderEnum?.isGoogleProvider() == true
+        val supportsGoogleContextUpdate = isGoogle &&
+            RealtimeApiProvider.supportsGoogleContextUpdate(settings?.model)
+
+        if (connectionState == ConnectionState.CONFIGURING && (!isGoogle || supportsGoogleContextUpdate)) {
             updateAfterSetup = true
             return
         }
@@ -977,20 +985,23 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
             return
         }
 
-        if (settingsRepository == null || toolRegistry == null || toolContext == null) {
+        if (settings == null || toolRegistry == null || toolContext == null) {
             Log.w(TAG, "Session update SKIPPED - missing dependencies")
             return
         }
 
-        // Google Live API doesn't support session.update - need to reconnect
-        if (settingsRepository!!.apiProviderEnum.isGoogleProvider()) {
-            Log.w(TAG, "Session update SKIPPED - Google Live API requires reconnection for config changes")
+        if (isGoogle) {
+            if (!supportsGoogleContextUpdate) {
+                Log.w(TAG, "Session update SKIPPED - Google Live API model requires reconnection for config changes")
+                return
+            }
+            sendGoogleContextUpdate(settings)
             return
         }
 
         try {
             // Debug YouTube API key availability
-            val enabledTools = settingsRepository!!.enabledTools
+            val enabledTools = settings.enabledTools
             if (keyManager != null && enabledTools.contains("play_youtube_video")) {
                 val hasYouTubeKey = keyManager!!.isYouTubeAvailable()
                 if (!hasYouTubeKey) {
@@ -1006,6 +1017,26 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error updating session config", e)
+        }
+    }
+
+    private fun sendGoogleContextUpdate(settings: SettingsRepository) {
+        try {
+            val systemPrompt = ConversationLanguage.composePrompt(
+                settings.systemPrompt, settings.preferredConversationLanguage)
+            val googleTools = buildGoogleToolsDefinition(settings.enabledTools, gemini4ThinkingLevel)
+            val updatedContext = GeminiCameraContext.create(
+                systemPrompt, googleTools, ch.fhnw.pepper_realtime.BuildConfig.FLAVOR == "pepper")
+            val payload = updatedContext.update(cameraStreaming)
+            if (send(payload.toString())) {
+                cameraContext = updatedContext
+                configuredCameraStreaming = cameraStreaming
+                Log.i(TAG, "Sent Google contextUpdate (streaming=$cameraStreaming, language=${settings.preferredConversationLanguage})")
+            } else {
+                Log.e(TAG, "Failed to send Google contextUpdate")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending Google contextUpdate", e)
         }
     }
 
@@ -1242,8 +1273,13 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         }
         sessionConfig.put("instructions", systemPrompt)
 
-        // Build tools array
-        val toolsArray = toolRegistry!!.buildToolsDefinitionForAzure(toolContext!!, enabledTools)
+        // Build tools array (suppress client-side search_internet when x.ai native web_search is active)
+        val effectiveTools = if (settings.apiProviderEnum == RealtimeApiProvider.XAI && settings.xaiWebSearch) {
+            enabledTools - "search_internet"
+        } else {
+            enabledTools
+        }
+        val toolsArray = toolRegistry!!.buildToolsDefinitionForAzure(toolContext!!, effectiveTools)
         
         // Add x.ai native tools (web_search and x_search) if enabled
         if (settings.apiProviderEnum == RealtimeApiProvider.XAI) {

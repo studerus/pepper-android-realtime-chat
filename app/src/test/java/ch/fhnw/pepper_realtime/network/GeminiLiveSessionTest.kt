@@ -357,6 +357,104 @@ class GeminiLiveSessionTest {
         assertFalse(setupPayload().has("sessionResumption"))
     }
 
+    @Test
+    fun `Gemini 4 updateSession sends contextUpdate with new language and keeps camera context synced`() {
+        whenever(settings.apiProviderEnum).thenReturn(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        whenever(settings.googleThinkingLevel).thenReturn("low")
+        whenever(settings.systemPrompt).thenReturn("Base prompt")
+        whenever(settings.preferredConversationLanguage).thenReturn("en")
+        whenever(settings.enabledTools).thenReturn(setOf("analyze_vision", "get_current_datetime"))
+        setField("toolContext", mock<ToolContext>())
+        setField("toolRegistry", ToolRegistry())
+
+        setupPayload()
+        session.setCameraStreaming(true)
+        messages.clear()
+
+        whenever(settings.preferredConversationLanguage).thenReturn("gsw")
+        session.updateSession()
+
+        val update = messages.single().getJSONObject("contextUpdate")
+        val instruction = update.getJSONObject("systemInstruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(instruction.contains("Speak Swiss German"))
+        assertTrue(instruction.contains("The live camera is on."))
+        val toolsStr = update.getJSONObject("tools").getJSONArray("tools").toString()
+        assertFalse(toolsStr.contains("analyze_vision"))
+        assertTrue(toolsStr.contains("get_current_datetime"))
+        assertTrue(toolsStr.contains("\"behavior\":\"NON_BLOCKING\""))
+
+        // Toggling camera off afterward must retain the updated Swiss German language rule.
+        messages.clear()
+        session.setCameraStreaming(false)
+        val afterCameraOff = messages.single().getJSONObject("contextUpdate")
+        val restoredInstruction = afterCameraOff.getJSONObject("systemInstruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(restoredInstruction.contains("Speak Swiss German"))
+        assertFalse(restoredInstruction.contains("The live camera is on."))
+        assertTrue(afterCameraOff.getJSONObject("tools").getJSONArray("tools").toString().contains("analyze_vision"))
+
+        // Older Gemini models still ignore mid-session updateSession calls.
+        whenever(settings.model).thenReturn(GEMINI_38_LIVE_MODEL)
+        messages.clear()
+        session.updateSession()
+        assertTrue(messages.isEmpty())
+    }
+
+    @Test
+    fun `native web search suppresses client-side search_internet on Gemini and xai only when enabled`() {
+        val apiKeys = mock<ch.fhnw.pepper_realtime.manager.ApiKeyManager>()
+        whenever(apiKeys.isInternetSearchAvailable()).thenReturn(true)
+        val context = mock<ToolContext>()
+        whenever(context.apiKeyManager).thenReturn(apiKeys)
+        setField("toolContext", context)
+        setField("toolRegistry", ToolRegistry())
+
+        // Gemini: google_search on suppresses search_internet; off re-enables it
+        whenever(settings.apiProviderEnum).thenReturn(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        whenever(settings.googleThinkingLevel).thenReturn("minimal")
+        whenever(settings.enabledTools).thenReturn(setOf("search_internet", "get_current_datetime"))
+
+        whenever(settings.googleSearchGrounding).thenReturn(true)
+        val googleWithGrounding = setupPayload().getJSONArray("tools").toString()
+        assertTrue(googleWithGrounding.contains("google_search"))
+        assertFalse(googleWithGrounding.contains("search_internet"))
+        assertTrue(googleWithGrounding.contains("get_current_datetime"))
+
+        whenever(settings.googleSearchGrounding).thenReturn(false)
+        val googleWithoutGrounding = setupPayload().getJSONArray("tools").toString()
+        assertFalse(googleWithoutGrounding.contains("google_search"))
+        assertTrue(googleWithoutGrounding.contains("search_internet"))
+
+        // x.ai: xaiWebSearch on suppresses search_internet; off re-enables it; OpenAI always keeps it
+        val payloadMethod = RealtimeSessionManager::class.java
+            .getDeclaredMethod("createSessionUpdatePayload", String::class.java)
+            .apply { isAccessible = true }
+        whenever(settings.voice).thenReturn("ara")
+        whenever(settings.model).thenReturn(XAI_DEFAULT_MODEL)
+        whenever(settings.apiProviderEnum).thenReturn(RealtimeApiProvider.XAI)
+
+        whenever(settings.xaiWebSearch).thenReturn(true)
+        val xaiWithWebSearch = (payloadMethod.invoke(session, "test") as JSONObject)
+            .getJSONObject("session").getJSONArray("tools").toString()
+        assertTrue(xaiWithWebSearch.contains("\"type\":\"web_search\""))
+        assertFalse(xaiWithWebSearch.contains("search_internet"))
+
+        whenever(settings.xaiWebSearch).thenReturn(false)
+        val xaiWithoutWebSearch = (payloadMethod.invoke(session, "test") as JSONObject)
+            .getJSONObject("session").getJSONArray("tools").toString()
+        assertFalse(xaiWithoutWebSearch.contains("\"type\":\"web_search\""))
+        assertTrue(xaiWithoutWebSearch.contains("search_internet"))
+
+        whenever(settings.apiProviderEnum).thenReturn(RealtimeApiProvider.OPENAI_DIRECT)
+        whenever(settings.model).thenReturn("gpt-realtime-2.1")
+        val openAiTools = (payloadMethod.invoke(session, "test") as JSONObject)
+            .getJSONObject("session").getJSONArray("tools").toString()
+        assertTrue(openAiTools.contains("search_internet"))
+    }
+
     private fun setupPayload(): JSONObject = RealtimeSessionManager::class.java
         .getDeclaredMethod("createGoogleSetupPayload").apply { isAccessible = true }
         .invoke(session).let { (it as JSONObject).getJSONObject("setup") }

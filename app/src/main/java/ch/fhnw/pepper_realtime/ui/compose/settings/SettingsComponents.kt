@@ -335,9 +335,11 @@ fun ToolSettingItem(
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     apiKeyRequired: String? = null,
-    isApiKeyAvailable: Boolean = true
+    isApiKeyAvailable: Boolean = true,
+    overrideNotice: String? = null
 ) {
     var isExpanded by remember { mutableStateOf(false) }
+    val isInteractive = isApiKeyAvailable && overrideNotice == null
     
     Card(
         modifier = modifier
@@ -363,18 +365,25 @@ fun ToolSettingItem(
                     modifier = Modifier.fillMaxWidth(0.85f)
                 ) {
                     Checkbox(
-                        checked = isEnabled && isApiKeyAvailable,
-                        onCheckedChange = { if (isApiKeyAvailable) onToggle(it) },
-                        enabled = isApiKeyAvailable
+                        checked = isEnabled && isInteractive,
+                        onCheckedChange = { if (isInteractive) onToggle(it) },
+                        enabled = isInteractive
                     )
                     
                     Column {
                         Text(
                             text = toolName,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            color = if (overrideNotice != null) Color.Gray else Color.Unspecified
                         )
                         
-                        if (apiKeyRequired != null && !isApiKeyAvailable) {
+                        if (overrideNotice != null) {
+                            Text(
+                                text = overrideNotice,
+                                fontSize = 12.sp,
+                                color = Color.Gray
+                            )
+                        } else if (apiKeyRequired != null && !isApiKeyAvailable) {
                             Text(
                                 text = "API key required: $apiKeyRequired",
                                 fontSize = 12.sp,

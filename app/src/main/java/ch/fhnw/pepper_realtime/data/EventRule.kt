@@ -128,7 +128,7 @@ data class EventRule(
                 conditions = listOf(
                     RuleCondition("distance", ConditionOperator.LESS_THAN, "2.5")
                 ),
-                actionType = RuleActionType.INTERRUPT_AND_RESPOND,
+                actionType = RuleActionType.APPEND_AND_RESPOND,
                 template = "A person you know named {personName} has appeared at {distance} distance and is looking at you.",
                 cooldownMs = 30000L
             ),

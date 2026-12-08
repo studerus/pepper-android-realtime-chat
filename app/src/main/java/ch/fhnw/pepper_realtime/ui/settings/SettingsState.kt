@@ -44,7 +44,7 @@ data class SettingsState(
     val googleProactiveAudio: Boolean = false,
     val googleProactiveVideo: Boolean = true,
     val googleShowThinking: Boolean = false,
-    val googleSearchGrounding: Boolean = false,
+    val googleSearchGrounding: Boolean = true,
     val googleContextCompression: Boolean = true,
     // x.ai specific settings
     val xaiWebSearch: Boolean = true,

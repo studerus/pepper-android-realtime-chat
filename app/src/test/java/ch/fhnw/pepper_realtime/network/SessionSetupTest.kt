@@ -110,6 +110,24 @@ class SessionSetupTest {
             .getJSONObject("tools").getJSONArray("tools").length())
     }
 
+    @Test fun `Gemini 4 defers language update during setup and merges it with camera state`() {
+        val f = Fixture(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(f.settings.model).thenReturn(GEMINI_4_LIVE_MODEL)
+        whenever(f.settings.googleThinkingLevel).thenReturn("minimal")
+        f.setup()
+        whenever(f.settings.preferredConversationLanguage).thenReturn("fr")
+        f.manager.setCameraStreaming(true)
+        f.manager.updateSession()
+        assertEquals(1, f.messages.size)
+        f.manager.onGoogleSetupComplete()
+        // Only one combined contextUpdate should be sent after setup completes.
+        assertEquals(2, f.messages.size)
+        val instruction = f.messages.last().getJSONObject("contextUpdate")
+            .getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue(instruction.contains("Speak French throughout the conversation"))
+        assertTrue(instruction.contains("The live camera is on."))
+    }
+
     @Test fun `disabling the idle timeout omits it from server VAD configuration`() {
         for (timeout in listOf(9000, null)) {
             val f = Fixture()

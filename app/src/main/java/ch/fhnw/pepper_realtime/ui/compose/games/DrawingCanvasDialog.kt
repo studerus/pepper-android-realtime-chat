@@ -8,7 +8,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,10 +74,12 @@ private object DrawingColors {
 }
 
 /**
- * Data class to represent a single stroke path
+ * Data class to represent a single stroke path or tap dot
  */
 private data class StrokePath(
     val path: Path = Path(),
+    val startPoint: Offset = Offset.Zero,
+    var isDot: Boolean = true,
     val color: Color = Color.Black,
     val strokeWidth: Float = 8f
 )
@@ -106,7 +112,12 @@ fun DrawingCanvasDialog(
     val snapshot: suspend () -> String = remember {
         suspend {
             val strokes = (paths + listOfNotNull(currentPath)).map {
-                ExportStroke(android.graphics.Path(it.path.asAndroidPath()), it.color.toArgb(), it.strokeWidth)
+                ExportStroke(
+                    path = android.graphics.Path(it.path.asAndroidPath()),
+                    dotPoint = if (it.isDot) it.startPoint else null,
+                    color = it.color.toArgb(),
+                    strokeWidth = it.strokeWidth
+                )
             }
             val width = canvasWidth
             val height = canvasHeight
@@ -166,64 +177,100 @@ fun DrawingCanvasDialog(
                             .fillMaxSize()
                             .clipToBounds() // Also clip the canvas itself
                             .pointerInput(selectedColor, selectedStrokeWidth) {
-                                detectDragGestures(
-                                    onDragStart = { offset ->
-                                        currentPath = StrokePath(
-                                            color = selectedColor,
-                                            strokeWidth = selectedStrokeWidth
-                                        ).apply {
-                                            path.moveTo(offset.x, offset.y)
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    val stroke = StrokePath(
+                                        startPoint = down.position,
+                                        isDot = true,
+                                        color = selectedColor,
+                                        strokeWidth = selectedStrokeWidth
+                                    ).apply {
+                                        path.moveTo(down.position.x, down.position.y)
+                                    }
+                                    currentPath = stroke
+
+                                    var cancelled = false
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                        if (change == null) {
+                                            cancelled = true
+                                            break
                                         }
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        currentPath?.let { stroke ->
+                                        if (!change.pressed) {
+                                            if (change.changedToUp()) {
+                                                change.consume()
+                                            } else {
+                                                cancelled = true
+                                            }
+                                            break
+                                        }
+                                        if (change.positionChanged()) {
+                                            change.consume()
+                                            stroke.isDot = false
                                             stroke.path.lineTo(change.position.x, change.position.y)
                                             currentPath = stroke // invalidate the canvas after the in-place edit
                                             onDrawingChanged(snapshot)
                                         }
-                                    },
-                                    onDragEnd = {
-                                        currentPath?.let { stroke ->
-                                            paths = paths + stroke
-                                            currentPath = null
-                                        }
-                                    },
-                                    onDragCancel = {
+                                    }
+
+                                    if (cancelled) {
                                         currentPath = null
                                         if (paths.isEmpty()) onClear(snapshot) else onDrawingChanged(snapshot)
+                                    } else {
+                                        paths = paths + stroke
+                                        currentPath = null
+                                        onDrawingChanged(snapshot)
                                     }
-                                )
+                                }
                             }
                     ) {
                         // Store canvas dimensions
                         canvasWidth = size.width.toInt()
                         canvasHeight = size.height.toInt()
 
-                        // Draw completed paths
+                        // Draw completed strokes and tap dots
                         paths.forEach { stroke ->
-                            drawPath(
-                                path = stroke.path,
-                                color = stroke.color,
-                                style = Stroke(
-                                    width = stroke.strokeWidth,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
+                            if (stroke.isDot) {
+                                drawCircle(
+                                    color = stroke.color,
+                                    radius = stroke.strokeWidth / 2f,
+                                    center = stroke.startPoint
                                 )
-                            )
+                            } else {
+                                drawPath(
+                                    path = stroke.path,
+                                    color = stroke.color,
+                                    style = Stroke(
+                                        width = stroke.strokeWidth,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+                            }
                         }
 
-                        // Draw current path
+                        // Draw current stroke or tap dot
                         currentPath?.let { stroke ->
-                            drawPath(
-                                path = stroke.path,
-                                color = stroke.color,
-                                style = Stroke(
-                                    width = stroke.strokeWidth,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
+                            if (stroke.isDot) {
+                                drawCircle(
+                                    color = stroke.color,
+                                    radius = stroke.strokeWidth / 2f,
+                                    center = stroke.startPoint
                                 )
-                            )
+                            } else {
+                                drawPath(
+                                    path = stroke.path,
+                                    color = stroke.color,
+                                    style = Stroke(
+                                        width = stroke.strokeWidth,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+                            }
                         }
                     }
 
@@ -439,7 +486,12 @@ private fun StatusIndicator(
     }
 }
 
-private data class ExportStroke(val path: android.graphics.Path, val color: Int, val strokeWidth: Float)
+private data class ExportStroke(
+    val path: android.graphics.Path,
+    val dotPoint: Offset?,
+    val color: Int,
+    val strokeWidth: Float
+)
 
 private fun encodeDrawing(strokes: List<ExportStroke>, width: Int, height: Int): String {
     require(width > 0 && height > 0)
@@ -450,15 +502,24 @@ private fun encodeDrawing(strokes: List<ExportStroke>, width: Int, height: Int):
         val canvas = android.graphics.Canvas(bitmap)
         canvas.drawColor(android.graphics.Color.WHITE)
         canvas.scale(scale, scale)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
             strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
         }
+        val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
+        }
         for (stroke in strokes) {
-            paint.color = stroke.color
-            paint.strokeWidth = stroke.strokeWidth
-            canvas.drawPath(stroke.path, paint)
+            val dot = stroke.dotPoint
+            if (dot != null) {
+                fillPaint.color = stroke.color
+                canvas.drawCircle(dot.x, dot.y, stroke.strokeWidth / 2f, fillPaint)
+            } else {
+                strokePaint.color = stroke.color
+                strokePaint.strokeWidth = stroke.strokeWidth
+                canvas.drawPath(stroke.path, strokePaint)
+            }
         }
         val output = ByteArrayOutputStream()
         check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))

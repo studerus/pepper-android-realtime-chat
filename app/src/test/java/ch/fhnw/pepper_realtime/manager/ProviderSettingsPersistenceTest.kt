@@ -68,4 +68,47 @@ class ProviderSettingsPersistenceTest {
         assertEquals("legacy-model", repo.model)
         assertEquals("legacy-voice", repo.voice)
     }
+
+    @Test fun `default provider prefers Google when a Google key is configured`() {
+        repository() // wire SharedPreferences mocks
+        val withGoogle = mock<ApiKeyManager>()
+        whenever(withGoogle.getConfiguredProviders()).thenReturn(
+            arrayOf(RealtimeApiProvider.OPENAI_DIRECT, RealtimeApiProvider.GOOGLE_GEMINI)
+        )
+        val withoutGoogle = mock<ApiKeyManager>()
+        whenever(withoutGoogle.getConfiguredProviders()).thenReturn(
+            arrayOf(RealtimeApiProvider.OPENAI_DIRECT)
+        )
+
+        assertEquals(
+            RealtimeApiProvider.GOOGLE_GEMINI.name,
+            SettingsRepository(context, mock(), withGoogle).apiProvider
+        )
+        assertEquals(
+            RealtimeApiProvider.OPENAI_DIRECT.name,
+            SettingsRepository(context, mock(), withoutGoogle).apiProvider
+        )
+    }
+
+    @Test fun `greet recognized person default rule uses append and respond`() {
+        val greetRule = ch.fhnw.pepper_realtime.data.EventRule.defaultRules
+            .first { it.id == "default-greet-recognized" }
+        assertEquals(ch.fhnw.pepper_realtime.data.RuleActionType.APPEND_AND_RESPOND, greetRule.actionType)
+    }
+
+    @Test fun `google search grounding defaults to enabled and survives persistence`() {
+        val repo = repository()
+        whenever(prefs.getBoolean(any(), any())).thenAnswer {
+            values[it.getArgument<String>(0)]?.toBoolean() ?: it.getArgument<Boolean>(1)
+        }
+        whenever(editor.putBoolean(any(), any())).thenAnswer {
+            values[it.getArgument(0)] = it.getArgument<Boolean>(1).toString()
+            editor
+        }
+        assertEquals(true, repo.googleSearchGrounding)
+        repo.googleSearchGrounding = false
+        assertEquals(false, SettingsRepository(context, mock()).googleSearchGrounding)
+        repo.resetToDefaults()
+        assertEquals(true, repo.googleSearchGrounding)
+    }
 }

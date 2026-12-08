@@ -176,7 +176,7 @@ A multimodal AI system for the Pepper robot powered by advanced speech-to-speech
 - **Human Perception Dashboard** - Real-time display of detected people with gaze direction, distance, and recognized names
 - **Local Face Recognition** - On-device face identification running on Pepper's head (no cloud API needed)
 - **Event-Based Rule System** - Define custom rules to automatically send context updates to AI based on perception events (person recognized, appeared, etc.)
-- **Internet Search** - Real-time web search capabilities via Tavily API
+- **Internet Search** - Real-time web search via native provider search (Google Search / x.ai Web Search) or Gemini Search Grounding (`GOOGLE_API_KEY`) for OpenAI/Azure
 - **Weather Information** - Current weather and forecasts via OpenWeatherMap API
 - **Interactive Quizzes** - Dynamic quiz generation and interaction
 - **Tic Tac Toe Game** - Play against the AI on the tablet with a visual board
@@ -274,7 +274,6 @@ GOOGLE_API_KEY=your_google_api_key_here
 AZURE_SPEECH_KEY=your_azure_speech_key_here
 AZURE_SPEECH_REGION=your_azure_region
 GROQ_API_KEY=your_groq_key_here
-TAVILY_API_KEY=your_tavily_key_here
 OPENWEATHER_API_KEY=your_weather_key
 YOUTUBE_API_KEY=your_youtube_api_key
 ```
@@ -519,7 +518,7 @@ This allows the Android app to automatically start the face recognition server v
 - **Model Selection**: Defaults to `grok-voice-3.0` for new configurations; existing saved selections are preserved. `grok-voice-think-fast-2.0`, `grok-voice-think-fast-1.0`, and `grok-voice-fast-1.0` remain selectable for compatibility with existing configurations. Availability of these legacy IDs depends on x.ai.
 - **Grok Voice 3**: Uses the version-pinned `grok-voice-3.0` ID rather than the automatically changing `grok-voice-latest` alias. The WebSocket endpoint, session parameters and events are unchanged; see the [official Speech to Speech documentation](https://docs.x.ai/developers/model-capabilities/audio/speech-to-speech). Reasoning uses the API default; no new reasoning control is added in the app.
 - **Explicit Realtime Model URL**: Uses `wss://api.x.ai/v1/realtime?model=<selected-model>`
-- **Native Web Search**: Built-in web search without Tavily API (configurable in settings)
+- **Native Web Search**: Built-in web search (on by default; automatically takes precedence over client-side `search_internet`)
 - **Native X Search**: Search posts on X/Twitter in real-time (configurable in settings)
 - **5 Distinct Voices**: `eve`, `ara`, `rex`, `sal`, `leo`
 - **100+ Languages**: Multilingual support out of the box
@@ -539,7 +538,7 @@ The default for new Google configurations is `gemini-4-live`. Existing saved mod
 - **Vision Tool Responses**: On Gemini 4, 3.8 and 3.1 Live, `analyze_vision` returns the captured image directly in `toolResponse.functionResponses[].parts[].inlineData`, alongside the matching tool call ID. No duplicate image frames or extra acknowledgment turn are needed. Older Gemini models retain the separate image-message path. See the [Live API tool response reference](https://ai.google.dev/api/live#bidigeneratecontenttoolresponse).
 - **Thinking Settings**: Gemini 4 Live offers minimal (default), low, medium and high. Minimal prioritizes response latency. At higher levels the model can speak progress updates while tools run. Gemini 3.1 also offers a thinking level; Gemini 3.8 Live has no configurable level. Older models use a thinking budget. See [Thinking in the Live API](https://aistudio.google.com/docs/live-api/thinking).
 - **Show Thinking**: Display available thinking summaries on Gemini 4 Live at low, medium or high, or on supported older models
-- **Google Search Grounding**: Real-time web search for improved accuracy and reduced hallucinations
+- **Google Search Grounding**: Real-time web search for improved accuracy and reduced hallucinations (on by default; automatically takes precedence over client-side `search_internet`)
 - **Proactive Audio**: Allows Gemini to proactively decide not to respond when content is not relevant (always enabled on Gemini 4 Live; not supported by Gemini 3.1)
 - **Proactive Video** (Gemini 4 Live only, on by default): The camera stays off until you tap the camera button in the chat. While the 1 FPS stream is on, a small speech bubble on the button means Gemini can comment on relevant visual changes without waiting for a question. Turn off Proactive Video in settings to stream without unsolicited comments; your choice is saved. Proactive responses can increase token usage.
 - **Viewing while streaming** (Gemini 4 Live): Questions about the current view use the video directly, whether or not proactive comments are enabled. The app removes `analyze_vision` from the live session while streaming and restores the configured tools when you stop. On Pepper, an enabled `look_at_position` can aim the head on request and return the next stream frame captured after alignment. On a phone, aim the camera manually.
@@ -588,10 +587,10 @@ The JSON records usage reports and separates spontaneous audio from that final r
 - **Get Key**: [console.groq.com](https://console.groq.com/)
 - **Enables**: Alternative vision analysis provider (`gpt-realtime-2.1`, `gpt-realtime-2.1-mini`, `gpt-realtime-2`, `gpt-realtime-1.5`, `gpt-realtime`, and `gpt-realtime-mini` have built-in vision, only required for vision analysis with gpt-4o-realtime-preview and gpt-4o-mini-realtime-preview)
 
-#### Tavily API (Internet Search)
-- **Free Tier**: 1,000 searches/month
-- **Get Key**: [tavily.com](https://tavily.com/)
-- **Enables**: Real-time web search
+#### Internet Search (`search_internet` tool)
+- **Backend**: Gemini (`gemini-3.5-flash-lite`) with Google Search grounding
+- **Key**: Uses `GOOGLE_API_KEY` from [Google AI Studio](https://aistudio.google.com/) (no separate search API key needed)
+- **Precedence**: Automatically skipped when native Google Search (Gemini) or Web Search (x.ai) is enabled in settings
 
 #### OpenWeatherMap API (Weather)
 - **Free Tier**: 1,000 calls/day
@@ -615,7 +614,7 @@ The JSON records usage reports and separates spontaneous audio from that final r
 This app sends data to third-party services when features are used:
 - **OpenAI/Azure (Realtime API), x.ai (Grok), or Google (Gemini Live)**: Audio, messages, images, tool results
 - **Azure Speech** (optional): Audio for transcription
-- **Groq/Tavily/OpenWeather/YouTube** (optional): Search queries, images, location data
+- **Groq/Google/OpenWeather/YouTube** (optional): Search queries, images, location data
 
 **Local Face Recognition:**
 - Face recognition runs **locally on Pepper's head** - no cloud API needed
@@ -651,7 +650,7 @@ This app sends data to third-party services when features are used:
 - **"What do you see?"** - Triggers vision analysis (uses gpt-realtime or Groq API)
 - **"What time is it?"** or **"What's the date?"** - Gets current date and time information
 - **"What's the weather like?"** - Gets weather information (requires OpenWeather API)
-- **"Search for [topic]"** - Performs internet search (requires Tavily API)
+- **"Search for [topic]"** - Performs internet search (uses native provider search or `GOOGLE_API_KEY`)
 - **"Play [song/video]"** - Searches and plays YouTube videos (requires YouTube API)
 - **"Tell me a joke"** - Random joke from local database
 - **"Show me [animation]"** - Plays Pepper animations (hello/wave, bow, applause, kisses, laugh, happy, etc.)
@@ -2002,7 +2001,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - **SoftBank Robotics** - Pepper robot platform
 - **Microsoft** - Azure Speech and OpenAI services
 - **Groq** - Alternative vision analysis provider
-- **Tavily** - Internet search API
 - **OpenWeatherMap** - Weather data
 
 ---

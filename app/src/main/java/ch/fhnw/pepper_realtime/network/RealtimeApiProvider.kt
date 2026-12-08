@@ -20,7 +20,7 @@ enum class RealtimeApiProvider(
     private val modelName: String
 ) {
     AZURE_OPENAI("Azure OpenAI", "gpt-4o-realtime-preview"),
-    OPENAI_DIRECT("OpenAI Direct", "gpt-realtime-1.5"),
+    OPENAI_DIRECT("OpenAI Direct", "gpt-realtime-2.1"),
     XAI("x.ai Grok", XAI_DEFAULT_MODEL),
     // Google Live API requires models/ prefix for BidiGenerateContent
     GOOGLE_GEMINI("Google Gemini", GEMINI_4_LIVE_MODEL);
@@ -168,6 +168,9 @@ enum class RealtimeApiProvider(
 
         fun supportsGoogleSessionResumption(model: String?): Boolean =
             isGemini31Model(model) || isGemini4LiveModel(model)
+
+        fun supportsGoogleContextUpdate(model: String?): Boolean =
+            isGemini4LiveModel(model)
 
         /**
          * Returns true for OpenAI Realtime models that support configurable reasoning effort

@@ -107,22 +107,40 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `Gemini prompt change needs fresh setup even without changing model`() {
+    fun `older Gemini prompt change needs fresh setup even without changing model`() {
         whenever(repository.apiProviderEnum).thenReturn(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(repository.model).thenReturn("models/gemini-3.1-flash-live-preview")
         viewModel.setSystemPrompt("New instructions")
         assertTrue(viewModel.restartSessionEvent.value)
         assertFalse(viewModel.updateSessionEvent.value)
     }
 
     @Test
-    fun `Gemini tool changes restart only when the settings drawer commits`() {
+    fun `older Gemini tool changes restart only when the settings drawer commits`() {
         whenever(repository.apiProviderEnum).thenReturn(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(repository.model).thenReturn("models/gemini-3.1-flash-live-preview")
         viewModel.beginEditing()
         viewModel.setEnabledTools(setOf("analyze_vision"))
         assertFalse(viewModel.restartSessionEvent.value)
         viewModel.commitChanges()
         assertTrue(viewModel.restartSessionEvent.value)
         assertFalse(viewModel.updateSessionEvent.value)
+    }
+
+    @Test
+    fun `Gemini 4 Live updates prompt language and tools in session without restarting`() {
+        whenever(repository.apiProviderEnum).thenReturn(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(repository.model).thenReturn("models/gemini-4-live")
+        viewModel.beginEditing()
+        viewModel.setPreferredConversationLanguage("gsw")
+        viewModel.setSystemPrompt("Updated prompt")
+        viewModel.setEnabledTools(setOf("analyze_vision"))
+        viewModel.setGoogleSearchGrounding(true)
+        assertFalse(viewModel.updateSessionEvent.value)
+        assertFalse(viewModel.restartSessionEvent.value)
+        viewModel.commitChanges()
+        assertTrue(viewModel.updateSessionEvent.value)
+        assertFalse(viewModel.restartSessionEvent.value)
     }
 
     @Test
@@ -302,26 +320,41 @@ class SettingsViewModelTest {
     // ========== Language Tests ==========
 
     @Test
-    fun `conversation preference updates state and restarts session without restarting STT`() {
+    fun `conversation preference updates state and updates session without restarting STT`() {
         viewModel.setPreferredConversationLanguage("gsw")
         verify(repository).preferredConversationLanguage = "gsw"
         assertEquals("gsw", viewModel.settingsState.value.preferredConversationLanguage)
-        assertTrue(viewModel.restartSessionEvent.value)
+        assertTrue(viewModel.updateSessionEvent.value)
+        assertFalse(viewModel.restartSessionEvent.value)
         assertFalse(viewModel.restartRecognizerEvent.value)
     }
 
     @Test
-    fun `conversation preference waits for settings commit to restart`() {
+    fun `conversation preference waits for settings commit to update`() {
         viewModel.beginEditing()
         viewModel.setPreferredConversationLanguage("none")
-        assertFalse(viewModel.restartSessionEvent.value)
+        assertFalse(viewModel.updateSessionEvent.value)
         viewModel.commitChanges()
-        assertTrue(viewModel.restartSessionEvent.value)
+        assertTrue(viewModel.updateSessionEvent.value)
+        assertFalse(viewModel.restartSessionEvent.value)
     }
 
     @Test
-    fun `unchanged conversation preference does not restart`() {
+    fun `older Gemini conversation preference still restarts session on commit`() {
+        whenever(repository.apiProviderEnum).thenReturn(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(repository.model).thenReturn("models/gemini-3.8-live")
+        viewModel.beginEditing()
+        viewModel.setPreferredConversationLanguage("gsw")
+        assertFalse(viewModel.restartSessionEvent.value)
+        viewModel.commitChanges()
+        assertTrue(viewModel.restartSessionEvent.value)
+        assertFalse(viewModel.updateSessionEvent.value)
+    }
+
+    @Test
+    fun `unchanged conversation preference does not update or restart`() {
         viewModel.setPreferredConversationLanguage("en")
+        assertFalse(viewModel.updateSessionEvent.value)
         assertFalse(viewModel.restartSessionEvent.value)
     }
 

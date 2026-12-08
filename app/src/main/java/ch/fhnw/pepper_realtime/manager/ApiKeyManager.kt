@@ -12,7 +12,7 @@ import javax.inject.Singleton
  * Centralized API key management with lazy validation.
  * Keys are only validated when the corresponding feature is actually used.
  */
-@Suppress("SpellCheckingInspection") // API provider names (Groq, Tavily, etc.)
+@Suppress("SpellCheckingInspection") // API provider names (Groq, OpenWeather, etc.)
 @Singleton
 class ApiKeyManager @Inject constructor(context: Context) {
 
@@ -48,9 +48,6 @@ class ApiKeyManager @Inject constructor(context: Context) {
     val groqApiKey: String
         get() = getBuildConfigKey("GROQ_API_KEY", settings.getString("GROQ_API_KEY", "") ?: "")
 
-    val tavilyApiKey: String
-        get() = getBuildConfigKey("TAVILY_API_KEY", settings.getString("TAVILY_API_KEY", "") ?: "")
-
     val openWeatherApiKey: String
         get() = getBuildConfigKey("OPENWEATHER_API_KEY", settings.getString("OPENWEATHER_API_KEY", "") ?: "")
 
@@ -64,7 +61,7 @@ class ApiKeyManager @Inject constructor(context: Context) {
         get() = getBuildConfigKey("GOOGLE_API_KEY", settings.getString("GOOGLE_API_KEY", "") ?: "")
 
     // Validation methods
-    fun hasValidTavilyKey(): Boolean = isValidKey(tavilyApiKey)
+    fun hasValidGoogleKey(): Boolean = isValidKey(googleApiKey)
 
     fun hasValidOpenWeatherKey(): Boolean = isValidKey(openWeatherApiKey)
 
@@ -74,7 +71,7 @@ class ApiKeyManager @Inject constructor(context: Context) {
     @Suppress("SameReturnValue")
     fun isVisionAnalysisAvailable(): Boolean = true // Always available now (gpt-realtime has built-in vision)
 
-    fun isInternetSearchAvailable(): Boolean = hasValidTavilyKey()
+    fun isInternetSearchAvailable(): Boolean = hasValidGoogleKey()
 
     fun isWeatherAvailable(): Boolean = hasValidOpenWeatherKey()
 
@@ -83,9 +80,9 @@ class ApiKeyManager @Inject constructor(context: Context) {
     // Error messages for missing keys
     val searchSetupMessage: String
         get() = """
-            🔑 Internet search requires TAVILY_API_KEY.
-            Get free key at: https://tavily.com/
-            Add to local.properties: TAVILY_API_KEY=your_key
+            🔑 Internet search requires GOOGLE_API_KEY.
+            Get key at: https://aistudio.google.com/
+            Add to local.properties: GOOGLE_API_KEY=your_key
         """.trimIndent()
 
     val weatherSetupMessage: String

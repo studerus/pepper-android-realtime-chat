@@ -126,8 +126,7 @@ class SettingsViewModel @Inject constructor(
         if (language != settingsRepository.preferredConversationLanguage) {
             settingsRepository.preferredConversationLanguage = language
             _settingsState.update { it.copy(preferredConversationLanguage = language) }
-            // Gemini's system instructions are only applied during setup.
-            if (isBatchMode) pendingRestart = true else _restartSessionEvent.value = true
+            onPromptOrToolsChanged()
         }
     }
 
@@ -213,7 +212,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     private fun onPromptOrToolsChanged() {
-        if (settingsRepository.apiProviderEnum == RealtimeApiProvider.GOOGLE_GEMINI) {
+        val requiresRestart = settingsRepository.apiProviderEnum == RealtimeApiProvider.GOOGLE_GEMINI &&
+            !RealtimeApiProvider.supportsGoogleContextUpdate(settingsRepository.model)
+        if (requiresRestart) {
             triggerGoogleSettingChange()
         } else {
             if (isBatchMode) pendingUpdate = true else _updateSessionEvent.value = true
@@ -395,7 +396,7 @@ class SettingsViewModel @Inject constructor(
         if (enabled != settingsRepository.googleSearchGrounding) {
             settingsRepository.googleSearchGrounding = enabled
             _settingsState.update { it.copy(googleSearchGrounding = enabled) }
-            triggerGoogleSettingChange()  // Requires session restart
+            onPromptOrToolsChanged()
         }
     }
     

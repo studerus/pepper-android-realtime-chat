@@ -15,10 +15,19 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class SettingsRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val toolRegistry: ToolRegistry
+class SettingsRepository private constructor(
+    private val context: Context,
+    private val toolRegistry: ToolRegistry,
+    private val configuredProvidersProvider: () -> Array<RealtimeApiProvider>
 ) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        toolRegistry: ToolRegistry,
+        apiKeyManager: ApiKeyManager
+    ) : this(context, toolRegistry, { apiKeyManager.getConfiguredProviders() })
+
+    internal constructor(context: Context, toolRegistry: ToolRegistry) : this(context, toolRegistry, { emptyArray() })
     private val settings: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     
     // Lazy-load default system prompt from assets file (preserves formatting)
@@ -121,9 +130,16 @@ class SettingsRepository @Inject constructor(
         get() = settings.getFloat(KEY_CONFIDENCE_THRESHOLD, 0.7f)
         set(value) = settings.edit().putFloat(KEY_CONFIDENCE_THRESHOLD, value).apply()
 
+    private val defaultApiProvider: String
+        get() = if (configuredProvidersProvider().contains(RealtimeApiProvider.GOOGLE_GEMINI)) {
+            RealtimeApiProvider.GOOGLE_GEMINI.name
+        } else {
+            RealtimeApiProvider.OPENAI_DIRECT.name
+        }
+
     var apiProvider: String
-        get() = settings.getString(KEY_API_PROVIDER, RealtimeApiProvider.OPENAI_DIRECT.name)
-            ?: RealtimeApiProvider.OPENAI_DIRECT.name
+        get() = settings.getString(KEY_API_PROVIDER, defaultApiProvider)
+            ?: defaultApiProvider
         set(value) {
             val previous = apiProvider
             if (value == previous) return
@@ -275,9 +291,9 @@ class SettingsRepository @Inject constructor(
         get() = settings.getBoolean(KEY_GOOGLE_SHOW_THINKING, false)
         set(value) = settings.edit().putBoolean(KEY_GOOGLE_SHOW_THINKING, value).apply()
     
-    // Google Search grounding - enables web search for improved accuracy
+    // Google Search grounding - enables native web search for improved accuracy (default on)
     var googleSearchGrounding: Boolean
-        get() = settings.getBoolean(KEY_GOOGLE_SEARCH_GROUNDING, false)
+        get() = settings.getBoolean(KEY_GOOGLE_SEARCH_GROUNDING, true)
         set(value) = settings.edit().putBoolean(KEY_GOOGLE_SEARCH_GROUNDING, value).apply()
     
     // Context window compression - enables unlimited session length via sliding window

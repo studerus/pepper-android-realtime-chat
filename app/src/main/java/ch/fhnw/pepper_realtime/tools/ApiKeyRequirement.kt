@@ -20,14 +20,14 @@ sealed class ApiKeyRequirement {
  * Types of API keys that tools can require
  */
 enum class ApiKeyType {
-    TAVILY,
+    GOOGLE,
     OPENWEATHER,
     YOUTUBE,
     GROQ;
 
     fun isAvailable(context: ToolContext): Boolean {
         return when (this) {
-            TAVILY -> context.apiKeyManager.isInternetSearchAvailable()
+            GOOGLE -> context.apiKeyManager.isInternetSearchAvailable()
             OPENWEATHER -> context.apiKeyManager.isWeatherAvailable()
             YOUTUBE -> context.apiKeyManager.isYouTubeAvailable()
             GROQ -> context.apiKeyManager.isVisionAnalysisAvailable()
