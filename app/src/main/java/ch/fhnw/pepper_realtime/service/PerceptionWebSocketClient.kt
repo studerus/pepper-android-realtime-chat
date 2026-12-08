@@ -306,9 +306,9 @@ class PerceptionWebSocketClient internal constructor(
                         confirmCount = data.optInt("confirm_count", 2),
                         lostBufferMs = data.optInt("lost_buffer_ms", 2500),
                         worldMatchThresholdM = data.optDouble("world_match_threshold_m", 0.7).toFloat(),
-                        detectionThreshold = data.optDouble("detection_threshold", 0.85).toFloat(),
-                        recognitionThreshold = data.optDouble("recognition_threshold", 0.65).toFloat(),
-                        recognitionCooldownMs = data.optInt("recognition_cooldown_ms", 2000),
+                        detectionThreshold = data.optDouble("detection_threshold", 0.70).toFloat(),
+                        recognitionThreshold = data.optDouble("recognition_threshold", 0.42).toFloat(),
+                        recognitionCooldownMs = data.optInt("recognition_cooldown_ms", 1500),
                         gazeCenterTolerance = data.optDouble("gaze_center_tolerance", 0.20).toFloat(),
                         updateIntervalMs = data.optInt("update_interval_ms", 100),
                         cameraResolution = data.optInt("camera_resolution", 1)

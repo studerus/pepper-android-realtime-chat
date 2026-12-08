@@ -48,7 +48,7 @@ import numpy as np
 from face_enrollment import Enrollment, EnrollmentError, best_sample
 from face_database import add_face_samples, remove_face, remove_face_by_index, list_faces, get_all_encodings, get_safe_filename, get_face_image_count, IMAGES_DIR
 from recognize_face import capture_image_from_camera, get_face_models, load_ppm_image
-from face_tracker import FaceTracker
+from face_tracker import FaceTracker, calculate_head_direction
 
 # WebSocket support (optional - graceful degradation if not available)
 try:
@@ -86,16 +86,19 @@ LAST_UPDATE_MS = 0
 CACHED_ENCODINGS = None
 CACHED_ENCODINGS_TIME = 0
 ENCODINGS_CACHE_TTL = 5.0  # Reload every 5 seconds
+ENCODINGS_CACHE_LOCK = threading.Lock()
 
-# Async recognition
+# Async recognition (per-track deduplicated queue so multiple people don't overwrite each other)
 RECOGNITION_THREAD = None
 RECOGNITION_RUNNING = False
-PENDING_RECOGNITION = None  # (track_id, image, raw_face)
+PENDING_RECOGNITION = {}  # track_id -> (image, raw_face)
+PENDING_RECOGNITION_MAX = 4
 PENDING_RECOGNITION_LOCK = threading.Lock()
 
 # Dynamic settings (can be changed via API/WebSocket)
-DETECTION_THRESHOLD = 0.85  # Min confidence for face detection (filters blur/noise)
-RECOGNITION_THRESHOLD = 0.65  # Default, overridable (cosine distance: lower=more similar)
+DETECTION_THRESHOLD = 0.70    # Min confidence for face detection (filters blur/noise)
+RECOGNITION_THRESHOLD = 0.42  # Cosine similarity threshold (higher = stricter, SFace ref: 0.363)
+RECOGNITION_MARGIN = 0.05     # Min gap between 1st and 2nd enrolled person for moderate matches
 DETECTION_RESOLUTION_INDEX = 1  # 0=QQVGA, 1=QVGA (Default), 2=VGA
 
 PORT = 5000
@@ -148,19 +151,196 @@ def get_recognition_threshold():
     return RECOGNITION_THRESHOLD
 
 
+def normalize_embedding(encoding):
+    """Flatten and L2-normalize an embedding vector for cosine similarity."""
+    vec = np.asarray(encoding, dtype=np.float32).reshape(-1)
+    norm = float(np.linalg.norm(vec))
+    if not math.isfinite(norm) or norm <= 1e-8:
+        return None
+    return vec / norm
+
+
+def build_person_centroids(names, unit_encodings):
+    """Build normalized mean embedding (centroid) per person."""
+    grouped = {}
+    for name, enc in zip(names, unit_encodings):
+        if enc is not None:
+            grouped.setdefault(name, []).append(enc)
+    centroids = {}
+    for name, vecs in grouped.items():
+        mean_vec = np.mean(vecs, axis=0)
+        norm = float(np.linalg.norm(mean_vec))
+        if math.isfinite(norm) and norm > 1e-8:
+            centroids[name] = (mean_vec / norm).astype(np.float32)
+    return centroids
+
+
+def invalidate_encodings_cache():
+    """Immediately invalidate cached face encodings after database changes."""
+    global CACHED_ENCODINGS, CACHED_ENCODINGS_TIME
+    with ENCODINGS_CACHE_LOCK:
+        CACHED_ENCODINGS = None
+        CACHED_ENCODINGS_TIME = 0
+
+
 def get_cached_encodings():
-    """Get cached encodings, reloading if needed."""
+    """Get cached normalized encodings and per-person centroids, reloading if needed."""
     global CACHED_ENCODINGS, CACHED_ENCODINGS_TIME
     
     now = time.time()
-    if CACHED_ENCODINGS is None or (now - CACHED_ENCODINGS_TIME) > ENCODINGS_CACHE_TTL:
-        names, encodings = get_all_encodings()
-        # Pre-convert to numpy arrays
-        np_encodings = [np.array(e, dtype=np.float32) if not isinstance(e, np.ndarray) else e for e in encodings]
-        CACHED_ENCODINGS = (names, np_encodings)
-        CACHED_ENCODINGS_TIME = now
-    
-    return CACHED_ENCODINGS
+    with ENCODINGS_CACHE_LOCK:
+        if CACHED_ENCODINGS is None or (now - CACHED_ENCODINGS_TIME) > ENCODINGS_CACHE_TTL:
+            names, encodings = get_all_encodings()
+            valid_names = []
+            unit_encodings = []
+            for name, enc in zip(names, encodings):
+                unit = normalize_embedding(enc)
+                if unit is not None:
+                    valid_names.append(name)
+                    unit_encodings.append(unit)
+            centroids = build_person_centroids(valid_names, unit_encodings)
+            CACHED_ENCODINGS = (valid_names, unit_encodings, centroids)
+            CACHED_ENCODINGS_TIME = now
+        return CACHED_ENCODINGS
+
+
+def match_embedding(encoding, known_names, known_encodings, centroids, threshold, margin=RECOGNITION_MARGIN):
+    """
+    Match a query embedding against known samples and per-person centroids using cosine similarity.
+    Returns (best_name, best_score, all_scores, ambiguous).
+    """
+    query = normalize_embedding(encoding)
+    if query is None or not known_encodings:
+        return "Unknown", 0.0, {}, False
+
+    sample_counts = {}
+    best_sample_scores = {}
+    for known_name, known_enc in zip(known_names, known_encodings):
+        if known_enc is None:
+            continue
+        sim = float(np.dot(known_enc, query))
+        sample_counts[known_name] = sample_counts.get(known_name, 0) + 1
+        if known_name not in best_sample_scores or sim > best_sample_scores[known_name]:
+            best_sample_scores[known_name] = sim
+
+    all_scores = {}
+    for name, best_sample_sim in best_sample_scores.items():
+        centroid = centroids.get(name) if centroids else None
+        if centroid is not None and sample_counts.get(name, 0) >= 2:
+            centroid_sim = float(np.dot(centroid, query))
+            # Combine best pose match (70%) with person centroid (30%) to balance pose coverage and outlier resistance
+            all_scores[name] = 0.7 * best_sample_sim + 0.3 * centroid_sim
+        else:
+            all_scores[name] = best_sample_sim
+
+    if not all_scores:
+        return "Unknown", 0.0, {}, False
+
+    ranked = sorted(all_scores.items(), key=lambda item: item[1], reverse=True)
+    top_name, best_score = ranked[0]
+    second_score = ranked[1][1] if len(ranked) > 1 else -1.0
+
+    ambiguous = False
+    best_name = "Unknown"
+    if best_score >= threshold:
+        if len(ranked) > 1 and (best_score - second_score) < margin and best_score < (threshold + 0.15):
+            ambiguous = True
+        else:
+            best_name = top_name
+
+    return best_name, best_score, all_scores, ambiguous
+
+
+def assess_recognition_quality(image, raw_face, min_face_px_vga=40, max_yaw_ratio=0.65, min_blur_var=25.0):
+    """
+    Fast quality gate before running SFace recognition.
+    Filters tiny, clipped, extreme-profile, or severely motion-blurred faces so we don't
+    burn the recognition cooldown on unusable frames.
+    """
+    if image is None or raw_face is None or len(raw_face) < 4:
+        return False, "invalid"
+
+    img_h, img_w = image.shape[:2]
+    x, y, w, h = int(raw_face[0]), int(raw_face[1]), int(raw_face[2]), int(raw_face[3])
+    min_dim = max(24, int(min_face_px_vga * (img_w / 640.0)))
+    if w < min_dim or h < min_dim:
+        return False, "too_small"
+
+    # Clip to image bounds and verify enough of the face is visible
+    x1, y1 = max(0, x), max(0, y)
+    x2, y2 = min(img_w, x + w), min(img_h, y + h)
+    if (x2 - x1) < int(w * 0.75) or (y2 - y1) < int(h * 0.75):
+        return False, "clipped"
+
+    if len(raw_face) >= 14:
+        ratio, _ = calculate_head_direction(raw_face)
+        if abs(ratio) > max_yaw_ratio:
+            return False, "profile"
+
+    crop = image[y1:y2, x1:x2]
+    if crop.size == 0:
+        return False, "empty"
+    gray = cv2.cvtColor(cv2.resize(crop, (64, 64)), cv2.COLOR_BGR2GRAY)
+    blur_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    if blur_var < min_blur_var:
+        return False, "blur"
+
+    return True, "ok"
+
+
+def refine_face_landmarks(image, raw_face):
+    """
+    Re-run YuNet on a padded VGA ROI around raw_face so SFace.alignCrop gets pixel-accurate
+    5-point landmarks even when live tracking runs at QVGA (320x240).
+    """
+    if DETECTOR is None or image is None or raw_face is None or len(raw_face) < 14:
+        return raw_face
+    img_h, img_w = image.shape[:2]
+    if img_w <= 320:
+        return raw_face
+
+    x, y, w, h = float(raw_face[0]), float(raw_face[1]), float(raw_face[2]), float(raw_face[3])
+    pad_x = w * 0.5
+    pad_y = h * 0.5
+    rx1 = max(0, int(x - pad_x))
+    ry1 = max(0, int(y - pad_y))
+    rx2 = min(img_w, int(x + w + pad_x))
+    ry2 = min(img_h, int(y + h + pad_y))
+    if (rx2 - rx1) < 32 or (ry2 - ry1) < 32:
+        return raw_face
+
+    roi = image[ry1:ry2, rx1:rx2]
+    try:
+        roi_faces = detect_faces(roi)
+    except Exception:
+        return raw_face
+    if roi_faces is None or len(roi_faces) == 0:
+        return raw_face
+
+    target_cx = (x + w * 0.5) - rx1
+    target_cy = (y + h * 0.5) - ry1
+    best_face = None
+    best_dist = float('inf')
+    for rf in roi_faces:
+        if float(rf[-1]) < max(0.50, DETECTION_THRESHOLD - 0.15):
+            continue
+        fcx = float(rf[0]) + float(rf[2]) * 0.5
+        fcy = float(rf[1]) + float(rf[3]) * 0.5
+        dist = math.hypot(fcx - target_cx, fcy - target_cy)
+        if dist < best_dist:
+            best_dist = dist
+            best_face = rf
+
+    if best_face is None:
+        return raw_face
+
+    refined = best_face.copy()
+    refined[0] += rx1
+    refined[1] += ry1
+    for i in range(4, 14, 2):
+        refined[i] += rx1
+        refined[i + 1] += ry1
+    return refined
 
 
 def recognition_thread_loop():
@@ -173,16 +353,18 @@ def recognition_thread_loop():
         task = None
         
         with PENDING_RECOGNITION_LOCK:
-            if PENDING_RECOGNITION is not None:
-                task = PENDING_RECOGNITION
-                PENDING_RECOGNITION = None
+            if PENDING_RECOGNITION:
+                track_id = next(iter(PENDING_RECOGNITION))
+                image, raw_face = PENDING_RECOGNITION.pop(track_id)
+                task = (track_id, image, raw_face)
         
         if task:
             track_id, image, raw_face = task
             try:
+                threshold = get_recognition_threshold()
                 name, confidence, duration = recognize_single_face(image, raw_face)
                 with TRACKER_LOCK:
-                    TRACKER.set_recognition_result(track_id, name, confidence)
+                    TRACKER.set_recognition_result(track_id, name, confidence, threshold=threshold)
             except Exception as e:
                 print(f"[Recognition] Error: {e}")
         else:
@@ -210,12 +392,16 @@ def stop_recognition_thread():
 
 
 def queue_recognition(track_id, image, raw_face):
-    """Queue a recognition task (replaces any pending task)."""
-    global PENDING_RECOGNITION
-    
+    """Queue a recognition task per track (deduplicated, bounded)."""
     with PENDING_RECOGNITION_LOCK:
-        # Store a copy of the image
-        PENDING_RECOGNITION = (track_id, image.copy(), raw_face.copy())
+        if track_id in PENDING_RECOGNITION:
+            # Refresh with newer frame for the same track
+            PENDING_RECOGNITION[track_id] = (image.copy(), raw_face.copy())
+            return
+        if len(PENDING_RECOGNITION) >= PENDING_RECOGNITION_MAX:
+            oldest_tid = next(iter(PENDING_RECOGNITION))
+            del PENDING_RECOGNITION[oldest_tid]
+        PENDING_RECOGNITION[track_id] = (image.copy(), raw_face.copy())
 
 def init_models():
     """Load models into global variables."""
@@ -617,12 +803,14 @@ def detect_faces_only(image, scale_x=1.0, scale_y=1.0):
 def recognize_single_face(image, raw_face):
     """
     Recognize a single face given the raw detector output (with landmarks).
+    Refines landmarks on the full-resolution VGA ROI before SFace alignment and uses
+    cosine similarity (FR_COSINE equivalent) with per-person centroids and margin check.
     Returns (name, confidence, duration_ms).
     """
     t_start = time.time()
     
-    # Use cached encodings (avoids reloading database every time)
-    known_names, known_encodings = get_cached_encodings()
+    # Use cached normalized encodings and centroids
+    known_names, known_encodings, centroids = get_cached_encodings()
     
     if len(known_encodings) == 0:
         return "Unknown", 0.0, 0
@@ -632,35 +820,21 @@ def recognize_single_face(image, raw_face):
         return "Unknown", 0.0, 0
     
     try:
-        # Use the raw face data with landmarks from detector
-        encoding = encode_face(image, raw_face)
+        refined_face = refine_face_landmarks(image, raw_face)
+        encoding = encode_face(image, refined_face)
         
-        # Get current threshold from settings
         threshold = get_recognition_threshold()
-        
-        best_score = float('inf')
-        best_name = "Unknown"
-        all_scores = {}
-        
-        for known_name, known_encoding in zip(known_names, known_encodings):
-            # known_encoding is already numpy array from cache
-            score = RECOGNIZER.match(known_encoding, encoding, 1)  # Cosine Distance
-            
-            if known_name not in all_scores or score < all_scores[known_name]:
-                all_scores[known_name] = score
-            
-            if score < best_score:
-                best_score = score
-                if score < threshold:
-                    best_name = known_name
+        best_name, best_score, all_scores, ambiguous = match_embedding(
+            encoding, known_names, known_encodings, centroids, threshold
+        )
         
         duration = (time.time() - t_start) * 1000
         
-        # Log scores for debugging
-        scores_str = ", ".join([f"{n}={s:.3f}" for n, s in sorted(all_scores.items(), key=lambda x: x[1])])
-        print(f"[Recognition] {duration:.0f}ms | Distances: {scores_str} | Best: {best_name} (dist={best_score:.3f}, thr={threshold:.2f})")
+        scores_str = ", ".join([f"{n}={s:.3f}" for n, s in sorted(all_scores.items(), key=lambda x: x[1], reverse=True)])
+        amb_note = " [AMBIGUOUS]" if ambiguous else ""
+        print(f"[Recognition] {duration:.0f}ms | Similarities: {scores_str} | Best: {best_name} (sim={best_score:.3f}, thr={threshold:.2f}){amb_note}")
         
-        confidence = max(0.0, 1.0 - best_score) if best_score != float('inf') else 0.0
+        confidence = max(0.0, min(1.0, float(best_score))) if best_score > 0.0 else 0.0
         return best_name, confidence, duration
         
     except Exception as e:
@@ -830,19 +1004,23 @@ def update_tracking_once():
         )
         t_track = (time.time() - t2) * 1000
         
-        # 5. Queue recognition for tracks that need it (NON-BLOCKING)
+        # 5. Queue recognition for tracks that need it (NON-BLOCKING with quality gate)
         t3 = time.time()
-        tracks_needing_recognition = TRACKER.get_tracks_needing_recognition()
+        tracks_needing_recognition = TRACKER.get_tracks_needing_recognition(get_recognition_threshold())
         
-        if tracks_needing_recognition:
-            # Only queue ONE track for async recognition
-            track_id = tracks_needing_recognition[0]
+        for track_id in tracks_needing_recognition:
             raw_face = TRACKER.get_track_raw_face(track_id)
-            if raw_face is not None:
-                # Queue for async recognition (does NOT block!)
-                queue_recognition(track_id, image, raw_face)
-                # Mark as pending so we don't re-queue
-                TRACKER.mark_recognition_pending(track_id)
+            if raw_face is None:
+                continue
+            ok, reason = assess_recognition_quality(image, raw_face)
+            if not ok:
+                # Don't burn the full cooldown on a blurry/tiny/profile frame
+                TRACKER.mark_recognition_deferred(track_id)
+                continue
+            # Queue ONE high-quality track per cycle for async recognition
+            queue_recognition(track_id, image, raw_face)
+            TRACKER.mark_recognition_pending(track_id)
+            break
         t_recog = (time.time() - t3) * 1000
         
         update_time = int((time.time() - start_time) * 1000)
@@ -934,7 +1112,8 @@ def recognize_process(image):
         return []
         
     results = []
-    known_names, known_encodings = get_all_encodings()
+    known_names, known_encodings, centroids = get_cached_encodings()
+    threshold = get_recognition_threshold()
     
     for face_idx, face in enumerate(faces):
         encoding = encode_face(image, face)
@@ -943,33 +1122,15 @@ def recognize_process(image):
         confidence = 0.0
         
         if len(known_encodings) > 0:
-            # Collect all scores for debugging
-            # dis_type=1 is Cosine DISTANCE: lower = more similar, 0 = identical
-            all_scores = {}
-            best_score = float('inf')  # Start with infinity (we want LOWEST)
-            best_name = "Unknown"
-            
-            for known_name, known_encoding in zip(known_names, known_encodings):
-                k_enc = np.array(known_encoding, dtype=np.float32) if not isinstance(known_encoding, np.ndarray) else known_encoding
-                score = RECOGNIZER.match(k_enc, encoding, 1)  # 1 = Cosine Distance (NOT similarity!)
-                
-                # Track best (lowest) score per unique name
-                if known_name not in all_scores or score < all_scores[known_name]:
-                    all_scores[known_name] = score
-                
-                # We want the LOWEST score (most similar)
-                if score < best_score:
-                    best_score = score
-                    if score < RECOGNITION_THRESHOLD:  # FIXED: was > now <
-                        best_name = known_name
-            
-            # Log all scores for debugging (sorted lowest=best first)
-            scores_str = ", ".join([f"{n}={s:.3f}" for n, s in sorted(all_scores.items(), key=lambda x: x[1])])
-            print(f"[Face {face_idx}] Distances: {scores_str} | Best: {best_name} (dist={best_score:.3f}) | Threshold: <{RECOGNITION_THRESHOLD}")
+            best_name, best_score, all_scores, ambiguous = match_embedding(
+                encoding, known_names, known_encodings, centroids, threshold
+            )
+            scores_str = ", ".join([f"{n}={s:.3f}" for n, s in sorted(all_scores.items(), key=lambda x: x[1], reverse=True)])
+            amb_note = " [AMBIGUOUS]" if ambiguous else ""
+            print(f"[Face {face_idx}] Similarities: {scores_str} | Best: {best_name} (sim={best_score:.3f}) | Threshold: >={threshold:.2f}{amb_note}")
             
             name = best_name
-            # Convert distance to confidence (0=worst, 1=best)
-            confidence = max(0.0, 1.0 - best_score) if best_score != float('inf') else 0.0
+            confidence = max(0.0, min(1.0, float(best_score))) if best_score > 0.0 else 0.0
             
         results.append({
             'name': name,
@@ -1009,16 +1170,20 @@ def resume_awareness():
 
 def capture_enrollment_sample(pose):
     def detect_for_enrollment(image):
-        # Detect at half size on Pepper's CPU; score and encode the original VGA crop.
-        smaller = cv2.resize(image, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
-        return detect_faces_only(smaller, image.shape[1]/smaller.shape[1], image.shape[0]/smaller.shape[0])
+        # Run YuNet at full VGA resolution during one-off enrollment for sharp 5-point landmarks.
+        return detect_faces_only(image)
 
     # A separate connection avoids consuming the tracking reader's frames.
     with closing(http.client.HTTPConnection(CAMERA_DAEMON_HOST, CAMERA_DAEMON_PORT, timeout=1.5)) as conn:
         return best_sample(pose, lambda: get_synchronized_frame_http(conn), detect_for_enrollment, encode_face)
 
 
-ENROLLMENT = Enrollment(pause_awareness, resume_awareness, capture_enrollment_sample, add_face_samples)
+def save_enrolled_samples(name, samples):
+    add_face_samples(name, samples)
+    invalidate_encodings_cache()
+
+
+ENROLLMENT = Enrollment(pause_awareness, resume_awareness, capture_enrollment_sample, save_enrolled_samples)
 
 
 def ws_register_face(name):
@@ -1039,6 +1204,7 @@ def ws_delete_face(name):
     try:
         count = remove_face(name)
         if count > 0:
+            invalidate_encodings_cache()
             return True, None
         else:
             return False, "Face not found"
@@ -1050,7 +1216,7 @@ def ws_list_faces():
     """WebSocket callback: List all known faces."""
     try:
         faces = list_faces()
-        return [{"name": f["name"], "count": f["count"]} for f in faces]
+        return [{"name": name, "count": count} for name, count in faces.items()]
     except Exception:
         return []
 
@@ -1338,6 +1504,7 @@ class FaceHandler(BaseHTTPRequestHandler):
                 return
                 
             count = remove_face(name)
+            invalidate_encodings_cache()
             self._send_json({'status': 'deleted', 'name': name, 'removed_count': count})
             
         elif parsed.path == '/faces/image':
@@ -1353,6 +1520,7 @@ class FaceHandler(BaseHTTPRequestHandler):
             success = remove_face_by_index(name, index)
             
             if success:
+                invalidate_encodings_cache()
                 self._send_json({'status': 'deleted', 'name': name, 'index': index})
             else:
                 self._send_json({'error': 'Image not found or invalid index'}, 404)

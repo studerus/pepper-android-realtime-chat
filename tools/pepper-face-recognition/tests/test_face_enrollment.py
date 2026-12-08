@@ -34,7 +34,8 @@ class QualityTest(unittest.TestCase):
     def test_rejects_bad_bursts(self):
         for options, error in [({"blur": True}, "blur"), ({"moving": True}, "hold_still"),
                                ({"count": 2}, "multiple_faces"), ({"count": 0}, "no_face"),
-                               ({"pose": "left", "yaw": -6}, "pose"), ({"duplicate": True}, "camera")]:
+                               ({"pose": "left", "yaw": -6}, "pose"), ({"pose": "left", "yaw": 16}, "pose"),
+                               ({"duplicate": True}, "camera")]:
             with self.subTest(options=options), self.assertRaisesRegex(EnrollmentError, error):
                 self.capture(**options)
 

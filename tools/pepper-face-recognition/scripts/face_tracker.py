@@ -36,8 +36,16 @@ DEFAULT_GAZE_THRESHOLD = 0.35
 # Weights for matching cost function
 W_ANGLE = 1.0     # 1 degree diff = cost 1.0
 W_DEPTH = 0.0     # DISABLED - depth sensor too unreliable, using optical estimation instead
-W_SIG = 50.0      # heavy weight for signature mismatch (prevents ID swaps)
-MATCH_THRESHOLD = 30.0  # Max cost to match of angle + depth (signature adds extra penalty)
+W_SIG = 15.0      # moderate weight for signature mismatch (avoids splitting tracks on head tilt)
+MATCH_THRESHOLD = 30.0  # Fallback max cost (dynamic limit derived from max_angle_distance)
+
+# Multi-frame recognition voting defaults
+RECOGNITION_VOTES_REQUIRED = 2
+RECOGNITION_FAST_ACCEPT_MARGIN = 0.12   # similarity >= threshold + 0.12 confirms on 1 frame
+RECOGNITION_REVERIFY_MARGIN = 0.15      # names below threshold + 0.15 may re-verify periodically
+RECOGNITION_REVERIFY_INTERVAL_MS = 5000
+RECOGNITION_CONFIRM_COOLDOWN_MS = 400   # fast retry while collecting 2nd confirmation vote
+RECOGNITION_CONFLICT_MARGIN = 0.05      # new track must beat existing confidence by +0.05 to take over name
 
 # Default Tracker Constants (can be overridden via settings)
 DEFAULT_WORLD_MATCH_THRESHOLD_M = 0.70  # 70cm threshold for world-position matching
@@ -50,13 +58,13 @@ DEFAULT_OFFSETS = {"dx": 0.035, "dy": 0.0, "dz": 0.044}
 @dataclass
 class FaceSignature:
     """Geometric signature of a face (invariant to scale/distance)."""
-    r_eye_dist: float = 0.0          # Eye Dist / Face Width
+    r_mouth_eye: float = 0.0         # Mouth Width / Eye Dist
     r_eye_nose: float = 0.0          # Eye Center to Nose / Face Height
     r_nose_mouth: float = 0.0        # Nose to Mouth / Face Height
     
     def distance_to(self, other: 'FaceSignature') -> float:
         return math.sqrt(
-            (self.r_eye_dist - other.r_eye_dist)**2 +
+            (self.r_mouth_eye - other.r_mouth_eye)**2 +
             (self.r_eye_nose - other.r_eye_nose)**2 +
             (self.r_nose_mouth - other.r_nose_mouth)**2
         )
@@ -82,8 +90,8 @@ def calculate_signature(raw_face) -> Optional[FaceSignature]:
         
         # Dimensions
         eye_dist = math.sqrt((le_x - re_x)**2 + (le_y - re_y)**2)
-        face_width = eye_dist * 2.5 # Approximate
-        if face_width < 1: return None
+        if eye_dist < 1: return None
+        mouth_width = math.sqrt((lm_x - rm_x)**2 + (lm_y - rm_y)**2)
         
         # Eye Center
         ec_x, ec_y = (re_x + le_x)/2, (re_y + le_y)/2
@@ -95,8 +103,8 @@ def calculate_signature(raw_face) -> Optional[FaceSignature]:
         face_height = math.sqrt((mc_x - ec_x)**2 + (mc_y - ec_y)**2)
         if face_height < 1: return None
         
-        # Ratios
-        r1 = eye_dist / face_width
+        # Scale-invariant ratios
+        r1 = mouth_width / eye_dist
         
         dist_eye_nose = math.sqrt((n_x - ec_x)**2 + (n_y - ec_y)**2)
         r2 = dist_eye_nose / face_height
@@ -163,7 +171,9 @@ class TrackedPerson:
     last_seen_ms: int = 0
     first_seen_ms: int = 0
     last_recognition_ms: int = 0
+    next_recognition_allowed_ms: int = 0
     recognition_attempts: int = 0
+    recognition_votes: List[Tuple[str, float]] = field(default_factory=list)
     is_lost: bool = False
     buffered_at_ms: int = 0
     
@@ -202,19 +212,23 @@ class TrackedPerson:
         self._gaze_smooth_val = self.head_yaw_ratio
 
     def predict(self, dt_sec: float):
-        """Predict next state."""
-        # Update transition matrix with time delta
-        if dt_sec > 0:
-            self.kf.transitionMatrix[0, 3] = dt_sec
-            self.kf.transitionMatrix[1, 4] = dt_sec
-            self.kf.transitionMatrix[2, 5] = dt_sec
+        """Predict next state with velocity damping to prevent runaway drift during occlusions."""
+        clamped_dt = max(0.0, min(1.0, float(dt_sec)))
+        if clamped_dt > 0:
+            self.kf.transitionMatrix[0, 3] = clamped_dt
+            self.kf.transitionMatrix[1, 4] = clamped_dt
+            self.kf.transitionMatrix[2, 5] = clamped_dt
+            # Damp velocity terms gently so missed frames don't send the track off-screen
+            self.kf.transitionMatrix[3, 3] = 0.85
+            self.kf.transitionMatrix[4, 4] = 0.85
+            self.kf.transitionMatrix[5, 5] = 0.85
         
         prediction = self.kf.predict()
-        self.world_yaw = float(prediction[0])
-        self.world_pitch = float(prediction[1])
+        self.world_yaw = float(prediction[0, 0])
+        self.world_pitch = float(prediction[1, 0])
         # Only update distance if valid
-        if prediction[2] > 0.3:
-            self.distance = float(prediction[2])
+        if float(prediction[2, 0]) > 0.3:
+            self.distance = float(prediction[2, 0])
 
     def correct(self, yaw, pitch, distance):
         """Correct state with measurement."""
@@ -222,10 +236,10 @@ class TrackedPerson:
         self.kf.correct(meas)
         
         # Read back corrected state
-        self.world_yaw = float(self.kf.statePost[0])
-        self.world_pitch = float(self.kf.statePost[1])
-        if self.kf.statePost[2] > 0.3:
-            self.distance = float(self.kf.statePost[2])
+        self.world_yaw = float(self.kf.statePost[0, 0])
+        self.world_pitch = float(self.kf.statePost[1, 0])
+        if float(self.kf.statePost[2, 0]) > 0.3:
+            self.distance = float(self.kf.statePost[2, 0])
             
     def update_gaze(self, new_ratio, threshold):
         """Apply EMA smoothing to gaze and track gaze duration."""
@@ -415,13 +429,18 @@ class FaceTracker:
             })
             
         # 3. Global Matching (Greedy Best-First)
-        # Calculate all-pairs costs
+        # Calculate all-pairs costs (respecting configured max_angle_distance)
         matches = [] # (cost, track_id, det_idx)
+        angle_limit = max(5.0, float(self.max_angle_distance))
+        cost_limit = max(MATCH_THRESHOLD, angle_limit * 1.5)
         
         for tid, track in self.tracks.items():
             for didx, det in enumerate(detections):
+                angle_diff = math.sqrt((track.world_yaw - det['yaw'])**2 + (track.world_pitch - det['pitch'])**2)
+                if angle_diff > angle_limit * 2.0:
+                    continue
                 cost = self._calculate_cost(track, det['yaw'], det['pitch'], det['dist'], det['signature'])
-                if cost < MATCH_THRESHOLD:
+                if cost < cost_limit:
                     matches.append((cost, tid, didx))
                     
         # Sort by cost (lowest first)
@@ -604,13 +623,26 @@ class FaceTracker:
         return list(self.tracks.values())
 
     # Passthrough methods needed by server
-    def get_tracks_needing_recognition(self):
+    def get_tracks_needing_recognition(self, recognition_threshold: float = 0.42):
         """Return track IDs needing recognition, sorted by oldest attempt first (fair rotation)."""
         now_ms = int(time.time() * 1000)
-        res = [t for t in self.pending_recognition if t in self.tracks]
+        res = []
+        for tid in list(self.pending_recognition):
+            if tid in self.tracks and now_ms >= self.tracks[tid].next_recognition_allowed_ms:
+                res.append(tid)
         for tid, t in self.tracks.items():
-            if t.name == "Unknown" and (now_ms - t.last_recognition_ms) > self.recognition_cooldown_ms:
-                if tid not in res: res.append(tid)
+            if tid in res or now_ms < t.next_recognition_allowed_ms:
+                continue
+            if t.name == "Unknown":
+                # Use short cooldown while collecting a 2nd confirmation vote for a candidate
+                has_pending_vote = any(n != "Unknown" for n, _ in t.recognition_votes[-2:])
+                cooldown = RECOGNITION_CONFIRM_COOLDOWN_MS if has_pending_vote else self.recognition_cooldown_ms
+                if (now_ms - t.last_recognition_ms) >= cooldown:
+                    res.append(tid)
+            elif t.confidence < recognition_threshold + RECOGNITION_REVERIFY_MARGIN:
+                # Allow low-confidence assignments to self-correct when a clearer frame arrives
+                if (now_ms - t.last_recognition_ms) >= RECOGNITION_REVERIFY_INTERVAL_MS:
+                    res.append(tid)
         
         # Sort by last_recognition_ms (oldest first) for fair rotation
         res.sort(key=lambda tid: self.tracks[tid].last_recognition_ms if tid in self.tracks else 0)
@@ -618,23 +650,65 @@ class FaceTracker:
 
     def mark_recognition_pending(self, tid):
         if tid in self.tracks:
-            self.tracks[tid].last_recognition_ms = int(time.time() * 1000)
+            now_ms = int(time.time() * 1000)
+            self.tracks[tid].last_recognition_ms = now_ms
+            self.tracks[tid].next_recognition_allowed_ms = now_ms + RECOGNITION_CONFIRM_COOLDOWN_MS
             if tid in self.pending_recognition: self.pending_recognition.remove(tid)
 
-    def set_recognition_result(self, tid, name, conf):
+    def mark_recognition_deferred(self, tid, retry_delay_ms: int = 250):
+        """Defer recognition briefly (e.g. blurry/profile frame) without burning the full cooldown."""
         if tid in self.tracks:
-            # Uniqueness Check: If another track has this name, reset it to Unknown
-            # UNLESS it's "Unknown" (multiple Unknowns are fine)
-            if name != "Unknown":
-                for other_tid, track in self.tracks.items():
-                    if other_tid != tid and track.name == name:
-                        print(f"[Tracker] Name conflict: {name} moved from {other_tid} to {tid}")
-                        track.name = "Unknown"
-                        track.confidence = 0.0
-            
-            self.tracks[tid].name = name
-            self.tracks[tid].confidence = conf
-            self.tracks[tid].last_recognition_ms = int(time.time() * 1000)
+            now_ms = int(time.time() * 1000)
+            self.tracks[tid].next_recognition_allowed_ms = now_ms + retry_delay_ms
+
+    def set_recognition_result(self, tid, name, conf, threshold: float = 0.42):
+        if tid not in self.tracks:
+            return
+
+        now_ms = int(time.time() * 1000)
+        track = self.tracks[tid]
+        track.last_recognition_ms = now_ms
+        track.recognition_attempts += 1
+
+        # Record vote in sliding window (last 5 attempts)
+        track.recognition_votes.append((name, float(conf)))
+        if len(track.recognition_votes) > 5:
+            track.recognition_votes = track.recognition_votes[-5:]
+
+        if name == "Unknown":
+            track.next_recognition_allowed_ms = now_ms + self.recognition_cooldown_ms
+            return
+
+        # Decide whether to accept immediately (high confidence) or require multi-frame consensus
+        recent_same = [c for n, c in track.recognition_votes[-3:] if n == name]
+        fast_accept = conf >= (threshold + RECOGNITION_FAST_ACCEPT_MARGIN)
+        consensus_met = len(recent_same) >= RECOGNITION_VOTES_REQUIRED
+
+        if not fast_accept and not consensus_met:
+            # Keep track as-is for now and schedule a quick follow-up frame to confirm
+            track.next_recognition_allowed_ms = now_ms + RECOGNITION_CONFIRM_COOLDOWN_MS
+            return
+
+        effective_conf = max(conf, sum(recent_same) / len(recent_same)) if recent_same else conf
+
+        # Confidence-aware uniqueness check: only steal a name from another active track
+        # if this match is meaningfully stronger or the other track is stale.
+        for other_tid, other in self.tracks.items():
+            if other_tid != tid and other.name == name:
+                other_stale = (now_ms - other.last_seen_ms) > 1500
+                if other_stale or effective_conf > (other.confidence + RECOGNITION_CONFLICT_MARGIN):
+                    print(f"[Tracker] Name conflict: {name} moved from {other_tid} (conf={other.confidence:.2f}) to {tid} (conf={effective_conf:.2f})")
+                    other.name = "Unknown"
+                    other.confidence = 0.0
+                    other.recognition_votes.clear()
+                else:
+                    print(f"[Tracker] Name conflict kept on {other_tid} (conf={other.confidence:.2f} >= {effective_conf:.2f})")
+                    track.next_recognition_allowed_ms = now_ms + self.recognition_cooldown_ms
+                    return
+
+        track.name = name
+        track.confidence = effective_conf
+        track.next_recognition_allowed_ms = now_ms + self.recognition_cooldown_ms
     
     def get_track_raw_face(self, tid):
         return self.tracks[tid].raw_face if tid in self.tracks else None

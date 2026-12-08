@@ -21,13 +21,13 @@ YUNET_PATH = '/home/nao/face_data/face_detection_yunet.onnx'
 SFACE_PATH = '/home/nao/face_data/face_recognition_sface.onnx'
 
 # Thresholds
-# SFace uses Cosine DISTANCE (not similarity!): lower = more similar
-# dis_type=1 returns values where 0 = identical, higher = less similar
-# Standard threshold was 0.363, but real-world conditions require higher values
-# Faces with distance < threshold are considered a match
-# NOTE: 0.8 was too strict - many valid matches were around 0.8-0.95
-RECOGNITION_THRESHOLD = 1.0
-CONFIDENCE_THRESHOLD = 0.8 # For detection
+# SFace FR_COSINE (dis_type=0) returns Cosine SIMILARITY: higher = more similar, 1.0 = identical.
+# Official OpenCV SFace threshold is >= 0.363; 0.42 adds safety margin against false positives.
+RECOGNITION_THRESHOLD = 0.42
+# Base detector threshold passed to FaceDetectorYN.create() must be <= the lowest UI slider
+# value (0.50) so runtime DETECTION_THRESHOLD filtering works across its full range.
+DETECTOR_BASE_SCORE_THRESHOLD = 0.50
+CONFIDENCE_THRESHOLD = 0.70  # Default detection confidence threshold
 
 # NAOqi capture script settings
 CAPTURE_SCRIPT = '/home/nao/face_data/capture_image.py'
@@ -41,7 +41,7 @@ def get_face_models():
 
     # YuNet: model_path, config, input_size, score_threshold, nms_threshold, top_k
     detector = cv2.FaceDetectorYN.create(
-        YUNET_PATH, "", (320, 240), CONFIDENCE_THRESHOLD, 0.3, 5000
+        YUNET_PATH, "", (320, 240), DETECTOR_BASE_SCORE_THRESHOLD, 0.3, 5000
     )
     recognizer = cv2.FaceRecognizerSF.create(SFACE_PATH, "")
     return detector, recognizer
@@ -143,25 +143,21 @@ def recognize_faces(image):
         confidence = 0.0
         
         if len(known_encodings) > 0:
-            # dis_type=1 is Cosine DISTANCE (not similarity!): lower = more similar, 0 = identical
-            # Match if distance < threshold
-            best_score = float('inf')  # Start with infinity (we want LOWEST)
+            # FR_COSINE (0) = Cosine SIMILARITY: higher = more similar, 1.0 = identical
+            best_score = -1.0
             
             for known_name, known_encoding in zip(known_names, known_encodings):
                 # Ensure encoding is numpy array float32
                 k_enc = np.array(known_encoding, dtype=np.float32) if not isinstance(known_encoding, np.ndarray) else known_encoding
                 
-                # 1 = Cosine Distance (NOT similarity!)
-                score = recognizer.match(k_enc, encoding, 1)
+                score = recognizer.match(k_enc, encoding, cv2.FaceRecognizerSF_FR_COSINE)
                 
-                # We want the LOWEST score (most similar)
-                if score < best_score:
+                if score > best_score:
                     best_score = score
-                    if score < RECOGNITION_THRESHOLD:  # FIXED: was > now <
+                    if score >= RECOGNITION_THRESHOLD:
                         name = known_name
             
-            # Convert distance to confidence (0=worst, 1=best)
-            confidence = max(0.0, 1.0 - best_score) if best_score != float('inf') else 0.0
+            confidence = max(0.0, min(1.0, float(best_score))) if best_score > 0.0 else 0.0
             
         results.append({
             'name': name,

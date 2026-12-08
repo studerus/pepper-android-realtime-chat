@@ -68,11 +68,11 @@ class PerceptionSettings:
     world_match_threshold_m: float = 0.7  # meters - max distance for 3D track matching
     
     # Detection settings
-    detection_threshold: float = 0.85     # min confidence for face detection (filters blur/noise)
+    detection_threshold: float = 0.70     # min confidence for face detection (filters blur/noise)
     
     # Recognition settings  
-    recognition_threshold: float = 0.65   # cosine distance threshold (lower = stricter)
-    recognition_cooldown_ms: int = 2000   # ms - time between recognition attempts
+    recognition_threshold: float = 0.42   # cosine similarity threshold (higher = stricter, SFace ref: 0.363)
+    recognition_cooldown_ms: int = 1500   # ms - time between recognition attempts
     
     # Gaze detection settings
     gaze_center_tolerance: float = 0.20   # how much off-center is still "looking at robot"

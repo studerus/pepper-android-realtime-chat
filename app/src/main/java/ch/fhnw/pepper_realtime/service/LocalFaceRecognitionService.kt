@@ -129,11 +129,11 @@ class LocalFaceRecognitionService @Inject constructor(
         val worldMatchThresholdM: Float = 0.7f,    // meters - max distance for 3D track matching
         
         // Detection settings
-        val detectionThreshold: Float = 0.85f,     // min confidence for face detection (filters blur)
+        val detectionThreshold: Float = 0.70f,     // min confidence for face detection (filters blur)
         
         // Recognition settings
-        val recognitionThreshold: Float = 0.65f,   // cosine distance threshold (lower = stricter)
-        val recognitionCooldownMs: Int = 2000,     // ms - time between recognition attempts
+        val recognitionThreshold: Float = 0.42f,   // cosine similarity threshold (higher = stricter, SFace ref: 0.363)
+        val recognitionCooldownMs: Int = 1500,     // ms - time between recognition attempts
         
         // Gaze detection settings
         val gazeCenterTolerance: Float = 0.20f,    // how much off-center is still "looking at robot"
@@ -168,9 +168,9 @@ class LocalFaceRecognitionService @Inject constructor(
                 confirmCount = obj.optInt("confirm_count", 2),
                 lostBufferMs = obj.optInt("lost_buffer_ms", 2500),
                 worldMatchThresholdM = obj.optDouble("world_match_threshold_m", 0.7).toFloat(),
-                detectionThreshold = obj.optDouble("detection_threshold", 0.85).toFloat(),
-                recognitionThreshold = obj.optDouble("recognition_threshold", 0.65).toFloat(),
-                recognitionCooldownMs = obj.optInt("recognition_cooldown_ms", 2000),
+                detectionThreshold = obj.optDouble("detection_threshold", 0.70).toFloat(),
+                recognitionThreshold = obj.optDouble("recognition_threshold", 0.42).toFloat(),
+                recognitionCooldownMs = obj.optInt("recognition_cooldown_ms", 1500),
                 gazeCenterTolerance = obj.optDouble("gaze_center_tolerance", 0.20).toFloat(),
                 updateIntervalMs = obj.optInt("update_interval_ms", 100),
                 cameraResolution = obj.optInt("camera_resolution", 1)

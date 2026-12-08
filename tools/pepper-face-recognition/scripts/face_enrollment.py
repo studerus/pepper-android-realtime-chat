@@ -50,7 +50,8 @@ def best_sample(pose, read, detect, encode, timeout=6):
                 raise EnrollmentError("center")
             ratio, _ = calculate_head_direction(face)
             if ((pose == "front" and abs(ratio) > .25) or
-                    (pose == "left" and ratio < .15) or (pose == "right" and ratio > -.15)):
+                    (pose == "left" and not (.15 <= ratio <= .55)) or
+                    (pose == "right" and not (-.55 <= ratio <= -.15))):
                 raise EnrollmentError("pose")
             center = np.array([x+w/2, y+h/2])
             angles = np.array([head["head_yaw"], head["head_pitch"]])

@@ -90,9 +90,9 @@ internal fun PerceptionSettingsContent(
                     value = localSettings.recognitionThreshold,
                     onValueChange = { localSettings = localSettings.copy(recognitionThreshold = it) },
                     onValueChangeFinished = { updateAndSend(localSettings) },
-                    valueRange = 0.3f..0.9f,
+                    valueRange = 0.25f..0.75f,
                     valueFormat = { "%.2f".format(it) },
-                    description = "Lower = stricter matching"
+                    description = "Min cosine similarity (higher = stricter, SFace ref: 0.36)"
                 )
                 
                 SettingsSliderInstant(
