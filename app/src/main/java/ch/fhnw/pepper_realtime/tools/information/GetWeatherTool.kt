@@ -37,7 +37,7 @@ class GetWeatherTool : Tool {
                 put("properties", JSONObject().apply {
                     put("location", JSONObject()
                         .put("type", "string")
-                        .put("description", "The city or location to get weather information for"))
+                        .put("description", "City name only (e.g., 'Basel', 'Zurich', 'Berlin') — do not pass street addresses, buildings, or district names."))
                 })
                 put("required", JSONArray().put("location"))
             })

@@ -34,7 +34,7 @@ class PlayAnimationTool : Tool {
         return JSONObject().apply {
             put("type", "function")
             put("name", getName())
-            put("description", "Play a preinstalled Pepper animation. Call immediately without announcing it first — this tool returns as soon as the animation starts, so you can speak naturally while it plays. Use hello_01 when the user wants you to wave or say hello.")
+            put("description", "Play a preinstalled Pepper animation. Call immediately without announcing it first — this tool returns as soon as the animation starts, so you can speak naturally while it plays. Never speak or write stage directions like *bows* or *waves*. Use hello_01 when the user wants you to wave or say hello.")
             put("parameters", JSONObject().apply {
                 put("type", "object")
                 put("properties", JSONObject().apply {
