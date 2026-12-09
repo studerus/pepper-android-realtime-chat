@@ -767,7 +767,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
         // System instruction
         val systemPrompt = ConversationLanguage.composePrompt(
-            settings.systemPrompt, settings.preferredConversationLanguage)
+            settings.systemPrompt, settings.preferredConversationLanguage, settings.localContext.orEmpty())
         if (systemPrompt.isNotEmpty()) {
             setup.put("systemInstruction", JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().apply {
@@ -1031,7 +1031,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
     private fun sendGoogleContextUpdate(settings: SettingsRepository) {
         try {
             val systemPrompt = ConversationLanguage.composePrompt(
-                settings.systemPrompt, settings.preferredConversationLanguage)
+                settings.systemPrompt, settings.preferredConversationLanguage, settings.localContext.orEmpty())
             val googleTools = buildGoogleToolsDefinition(settings.enabledTools, gemini4ThinkingLevel)
             val updatedContext = GeminiCameraContext.create(
                 systemPrompt, googleTools, ch.fhnw.pepper_realtime.BuildConfig.FLAVOR == "pepper")
@@ -1060,7 +1060,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         val model = settings.model
         val temperature = settings.temperature
         val systemPrompt = ConversationLanguage.composePrompt(
-            settings.systemPrompt, settings.preferredConversationLanguage)
+            settings.systemPrompt, settings.preferredConversationLanguage, settings.localContext.orEmpty())
         val enabledTools = settings.enabledTools
 
         Log.i(TAG, "$contextLog - Model: $model, Enabled tools: $enabledTools")

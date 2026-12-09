@@ -42,6 +42,17 @@ android {
 
         // Pepper head SSH password (for SSH testing from tablet)
         buildConfigField "String", "PEPPER_SSH_PASSWORD", "\"${localProps.getProperty('PEPPER_SSH_PASSWORD', '')}\""
+
+        // Optional local prompt addendum (gitignored local_prompt.txt in project root)
+        def localPromptFile = rootProject.file("local_prompt.txt")
+        def localPromptRaw = localPromptFile.exists() ? localPromptFile.getText("UTF-8").trim() : ""
+        def localPromptEscaped = localPromptRaw
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\r\n", "\\n")
+                .replace("\r", "\\n")
+                .replace("\n", "\\n")
+        buildConfigField "String", "LOCAL_PROMPT_DEFAULT", "\"${localPromptEscaped}\""
         
         // Automatically include all API keys from local.properties that end with _API_KEY
         localProps.each { key, value ->

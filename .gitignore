@@ -1,6 +1,8 @@
 *.iml
 .gradle
 /local.properties
+/local_prompt.txt
+local_prompt.txt
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -17,6 +19,8 @@
 .cxx
 .kotlin
 local.properties
+/local_prompt.txt
+local_prompt.txt
 
 # Face recognition build output (can be in root or tools directory)
 output/

@@ -37,7 +37,7 @@ enum class ConversationLanguage(val code: String, val displayName: String, priva
     companion object {
         fun fromCode(code: String?): ConversationLanguage = entries.find { it.code == code } ?: ENGLISH
 
-        fun composePrompt(basePrompt: String, code: String?): String {
+        fun composePrompt(basePrompt: String, code: String?, localContext: String = ""): String {
             val language = fromCode(code)
             val rule = if (language == NONE) {
                 "Follow the language of the user's clearly understood speech or explicit language request. " +
@@ -53,7 +53,11 @@ enum class ConversationLanguage(val code: String, val displayName: String, priva
                 These language rules override earlier language instructions.
                 $rule
             """.trimIndent()
-            return if (basePrompt.isBlank()) policy else "$basePrompt\n\n$policy"
+            val sections = mutableListOf<String>()
+            if (basePrompt.isNotBlank()) sections.add(basePrompt.trim())
+            if (localContext.isNotBlank()) sections.add("# Local Context\n${localContext.trim()}")
+            sections.add(policy)
+            return sections.joinToString("\n\n")
         }
     }
 }

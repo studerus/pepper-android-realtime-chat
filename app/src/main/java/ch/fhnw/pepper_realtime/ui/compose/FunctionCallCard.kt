@@ -207,15 +207,15 @@ fun FunctionCallCard(
 private fun getFunctionIcon(functionName: String?): String {
     return when (functionName) {
         "search_internet" -> "🌐"
-        "get_directions" -> "🗺️"
-        "get_weather" -> "🌤️"
-        "analyze_vision" -> "👁️"
-        "play_animation" -> "🤖"
+        "get_directions" -> "📍"
+        "get_weather" -> "⛅"
+        "analyze_vision" -> "👀"
+        "play_animation" -> "🎭"
         "play_melody" -> "🎵"
         "get_current_datetime" -> "🕐"
         "get_random_joke" -> "😄"
         "present_quiz_question" -> "❓"
-        "start_memory_game" -> "🧠"
+        "start_memory_game" -> "🃏"
         "start_drawing_game" -> "🎨"
         else -> "🔧"
     }

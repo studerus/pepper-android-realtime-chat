@@ -41,6 +41,7 @@ class SettingsViewModel @Inject constructor(
     private fun loadSettingsFromRepository(): SettingsState {
         return SettingsState(
             systemPrompt = settingsRepository.systemPrompt,
+            localContext = settingsRepository.localContext.orEmpty(),
             preferredConversationLanguage = settingsRepository.preferredConversationLanguage,
             model = settingsRepository.model,
             voice = settingsRepository.voice,
@@ -108,6 +109,14 @@ class SettingsViewModel @Inject constructor(
         if (prompt != settingsRepository.systemPrompt) {
             settingsRepository.systemPrompt = prompt
             _settingsState.update { it.copy(systemPrompt = prompt) }
+            onPromptOrToolsChanged()
+        }
+    }
+
+    fun setLocalContext(context: String) {
+        if (context != settingsRepository.localContext) {
+            settingsRepository.localContext = context
+            _settingsState.update { it.copy(localContext = context) }
             onPromptOrToolsChanged()
         }
     }

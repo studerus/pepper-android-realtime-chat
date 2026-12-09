@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import ch.fhnw.pepper_realtime.BuildConfig
 import ch.fhnw.pepper_realtime.R
 import ch.fhnw.pepper_realtime.network.RealtimeApiProvider
 import ch.fhnw.pepper_realtime.network.GEMINI_4_LIVE_MODEL
@@ -40,9 +41,15 @@ class SettingsRepository private constructor(
         }
     }
 
+    private val defaultLocalContext: String = BuildConfig.LOCAL_PROMPT_DEFAULT.trim()
+
     var systemPrompt: String
         get() = settings.getString(KEY_SYSTEM_PROMPT, defaultSystemPrompt) ?: defaultSystemPrompt
         set(value) = settings.edit().putString(KEY_SYSTEM_PROMPT, value).apply()
+
+    var localContext: String
+        get() = settings.getString(KEY_LOCAL_CONTEXT, defaultLocalContext) ?: defaultLocalContext
+        set(value) = settings.edit().putString(KEY_LOCAL_CONTEXT, value).apply()
 
     var preferredConversationLanguage: String
         get() = ConversationLanguage.fromCode(settings.getString(KEY_CONVERSATION_LANGUAGE, null)).code
@@ -329,6 +336,7 @@ class SettingsRepository private constructor(
     companion object {
         private const val PREFS_NAME = "PepperDialogPrefs"
         private const val KEY_SYSTEM_PROMPT = "systemPrompt"
+        private const val KEY_LOCAL_CONTEXT = "localContext"
         private const val KEY_CONVERSATION_LANGUAGE = "preferredConversationLanguage"
         private const val KEY_MODEL = "model"
         private const val KEY_VOICE = "voice"
@@ -373,7 +381,7 @@ class SettingsRepository private constructor(
         private const val KEY_XAI_X_SEARCH = "xaiXSearch"
 
         private val RESETTABLE_KEYS = setOf(
-            KEY_SYSTEM_PROMPT, KEY_CONVERSATION_LANGUAGE, KEY_MODEL, KEY_VOICE, KEY_SPEED,
+            KEY_SYSTEM_PROMPT, KEY_LOCAL_CONTEXT, KEY_CONVERSATION_LANGUAGE, KEY_MODEL, KEY_VOICE, KEY_SPEED,
             KEY_LANGUAGE, KEY_TEMPERATURE, KEY_VOLUME, KEY_SILENCE_TIMEOUT, KEY_ENABLED_TOOLS,
             KEY_KNOWN_TOOLS, KEY_API_PROVIDER, KEY_CONFIDENCE_THRESHOLD, KEY_AUDIO_INPUT_MODE,
             KEY_TRANSCRIPTION_MODEL, KEY_TRANSCRIPTION_LANGUAGE, KEY_TRANSCRIPTION_PROMPT,

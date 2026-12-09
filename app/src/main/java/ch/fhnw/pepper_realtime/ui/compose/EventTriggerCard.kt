@@ -208,7 +208,7 @@ private fun getEventIcon(eventType: String?): String {
         "PERSON_DISAPPEARED" -> "🚶"
         "PERSON_LOOKING" -> "👀"
         "PERSON_STOPPED_LOOKING" -> "🙈"
-        "PERSON_APPROACHED_CLOSE" -> "🤝"
+        "PERSON_APPROACHED_CLOSE" -> "👋"
         "PERSON_APPROACHED_INTERACTION" -> "📍"
         else -> "⚡"
     }

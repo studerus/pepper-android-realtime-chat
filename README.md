@@ -734,8 +734,9 @@ The default system prompt is optimized following OpenAI's [Realtime API Promptin
 
 **To customize:**
 1. Edit the system prompt in `app/src/main/assets/default_system_prompt.txt`
-2. Or modify it dynamically in Settings → System Prompt within the app
-3. Follow the [Realtime Prompting Guide](https://cookbook.openai.com/examples/realtime_prompting_guide) for best practices
+2. Or modify it dynamically in **Settings → System Prompt** within the app
+3. For deployment-specific context (e.g., robot location, lab name, or default starting point for directions/weather) without modifying tracked repo files, create a gitignored `local_prompt.txt` in the project root (embedded as default at build time) and/or edit **Settings → Local Context** directly on the device
+4. Follow the [Realtime Prompting Guide](https://cookbook.openai.com/examples/realtime_prompting_guide) for best practices
 
 **Key tips from the guide:**
 - Use bullets over paragraphs for clarity

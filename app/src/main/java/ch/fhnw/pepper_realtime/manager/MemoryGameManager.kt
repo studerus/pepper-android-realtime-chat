@@ -29,11 +29,11 @@ class MemoryGameManager @Inject constructor() {
         private const val TIMER_INTERVAL_MS = 1000L
     }
 
-    // Available symbols for cards
-    private val allSymbols = arrayOf(
+    // Available symbols for cards (Unicode 6.0 only, supported by Pepper's Android 6.0 font)
+    internal val allSymbols = arrayOf(
         "🌟", "🎈", "🍎", "🏆", "🎵", "🌺", "⚽", "🎯", "🚗", "🏠", "📚", "🎨",
-        "🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯", "🦁", "🐮",
-        "🍕", "🍔", "🍟", "🌭", "🍿", "🎂", "🍪", "🍩", "🍌", "🍇", "🍓",
+        "🐶", "🐱", "🐭", "🐹", "🐰", "🐸", "🐻", "🐼", "🐨", "🐯", "🐵", "🐮",
+        "🍕", "🍔", "🍟", "🍦", "🍒", "🎂", "🍪", "🍩", "🍌", "🍇", "🍓",
         "🌲", "🌳", "🌴", "🌵", "🌸", "🌼", "🌻", "🌹", "🌿", "🍀", "🌾", "🌙"
     )
 

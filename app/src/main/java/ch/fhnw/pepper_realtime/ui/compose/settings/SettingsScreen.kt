@@ -136,12 +136,14 @@ fun SettingsScreen(
     
     // Local state for text fields - changes are applied immediately to ViewModel (batched)
     var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
+    var localContext by remember(settings.localContext) { mutableStateOf(settings.localContext) }
     var transcriptionPrompt by remember(settings.transcriptionPrompt) { mutableStateOf(settings.transcriptionPrompt) }
     var idleTimeoutText by remember(settings.idleTimeout) { mutableStateOf(settings.idleTimeout?.toString() ?: "") }
     var enabledTools by remember(settings.enabledTools) { mutableStateOf(settings.enabledTools) }
     
     // Apply text field changes immediately when they change (ViewModel batches them)
     LaunchedEffect(systemPrompt) { viewModel.setSystemPrompt(systemPrompt) }
+    LaunchedEffect(localContext) { viewModel.setLocalContext(localContext) }
     LaunchedEffect(transcriptionPrompt) { viewModel.setTranscriptionPrompt(transcriptionPrompt) }
     LaunchedEffect(enabledTools) { viewModel.setEnabledTools(enabledTools) }
     
@@ -256,6 +258,23 @@ fun SettingsScreen(
                     placeholder = { Text("e.g., You are a helpful assistant.", color = Color.Gray) },
                     singleLine = false,
                     minLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Local Context (deployment-specific location / lab / default origin)
+            ExpandableSettingsCard(title = "Local Context (Location, Lab, …)") {
+                OutlinedTextField(
+                    value = localContext,
+                    onValueChange = { localContext = it },
+                    placeholder = {
+                        Text(
+                            "Optional deployment context, e.g. robot location and default starting point for directions/weather.",
+                            color = Color.Gray
+                        )
+                    },
+                    singleLine = false,
+                    minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

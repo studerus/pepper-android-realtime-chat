@@ -52,4 +52,16 @@ class ConversationLanguageTest {
         assertEquals("en", ConversationLanguage.ENGLISH.transcriptionHint)
         assertEquals("es", ConversationLanguage.SPANISH.transcriptionHint)
     }
+
+    @Test fun `local context is appended as a dedicated section when non-blank`() {
+        val withContext = ConversationLanguage.composePrompt(
+            basePrompt = "Base role",
+            code = "de",
+            localContext = "Located in Robo Lab, Basel."
+        )
+        assertTrue(withContext.contains("Base role\n\n# Local Context\nLocated in Robo Lab, Basel.\n\n# Conversation Language Setting"))
+
+        val blankContext = ConversationLanguage.composePrompt("Base role", "de", "   ")
+        assertFalse(blankContext.contains("# Local Context"))
+    }
 }

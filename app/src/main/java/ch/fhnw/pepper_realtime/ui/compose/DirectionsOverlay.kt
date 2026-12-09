@@ -1,5 +1,6 @@
 package ch.fhnw.pepper_realtime.ui.compose
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,23 +42,26 @@ private object DirectionsColors {
 fun DirectionsOverlay(
     state: DirectionsOverlayState,
     onSelectRoute: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (!state.isVisible || state.routes.isEmpty()) return
+    BackHandler(onBack = onDismiss)
 
     val selectedIndex = state.selectedRouteIndex.coerceIn(0, state.routes.lastIndex)
     val selectedRoute = state.routes[selectedIndex]
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(onClick = onDismiss),
+            .clickable(onClick = onDismiss)
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.9f)
+                .fillMaxWidth()
                 .widthIn(max = 760.dp)
                 .heightIn(max = 560.dp)
                 .clickable(enabled = false) {},
@@ -148,6 +152,7 @@ fun DirectionsOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -418,5 +423,5 @@ private fun modeLabel(travelMode: String): String = when (travelMode.uppercase()
     "DRIVE" -> "🚗 Drive"
     "WALK" -> "🚶 Walk"
     "BICYCLE" -> "🚲 Bicycle"
-    else -> "🗺️ Route"
+    else -> "📍 Route"
 }

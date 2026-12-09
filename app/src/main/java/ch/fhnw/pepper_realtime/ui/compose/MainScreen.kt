@@ -509,6 +509,7 @@ private fun OverlaysSlot(
 
     if (directionsState.isVisible) {
         DirectionsOverlay(
+            modifier = Modifier.padding(innerPadding),
             state = directionsState,
             onSelectRoute = viewModel::selectDirectionsRoute,
             onDismiss = viewModel::dismissDirections
