@@ -125,6 +125,14 @@ class FollowHumanTool : Tool {
         @Volatile
         private var isFollowing: Boolean = false
 
+        // Head-side autonomous 15 Hz follow monitor constants
+        internal const val HEAD_FOLLOW_POLL_MS = 500L
+        internal const val HEAD_FOLLOW_HEARTBEAT_S = 4.0
+        internal const val MAX_HEAD_FOLLOW_POLL_FAILURES = 4
+
+        @Volatile
+        private var usingHeadFollow: Boolean = false
+
         @Volatile
         private var usingHeadVelocity: Boolean = false
 
@@ -154,6 +162,7 @@ class FollowHumanTool : Tool {
          * @return true if stopped successfully, false if not following
          */
         fun stopFollowing(owner: ToolContext? = null): Boolean {
+            val stopHeadLoop: Boolean
             val stopVelocity: Boolean
             synchronized(stateLock) {
                 if (!isFollowing || (owner != null && activeContext !== owner)) {
@@ -164,10 +173,14 @@ class FollowHumanTool : Tool {
                 shouldStop.set(true)
                 activeGoToFuture?.requestCancellation()
                 activeLookAtFuture?.requestCancellation()
+                stopHeadLoop = usingHeadFollow
                 stopVelocity = usingHeadVelocity
             }
-            if (stopVelocity) {
-                Thread { headMotionClient.stopMove() }.apply {
+            if (stopHeadLoop || stopVelocity) {
+                Thread {
+                    if (stopHeadLoop) headMotionClient.stopHeadFollow()
+                    if (stopVelocity) headMotionClient.stopMove()
+                }.apply {
                     isDaemon = true
                     start()
                 }
@@ -176,6 +189,7 @@ class FollowHumanTool : Tool {
         }
 
         private fun cleanup() {
+            val stopHeadLoop: Boolean
             val stopVelocity: Boolean
             synchronized(stateLock) {
                 activeGoTo?.removeAllOnStartedListeners()
@@ -188,11 +202,16 @@ class FollowHumanTool : Tool {
                 activeLookAt = null
                 activeLookAtFuture = null
 
+                stopHeadLoop = usingHeadFollow
                 stopVelocity = usingHeadVelocity
+                usingHeadFollow = false
                 usingHeadVelocity = false
                 isFollowing = false
                 activeContext = null
                 activeQiContext = null
+            }
+            if (stopHeadLoop) {
+                headMotionClient.stopHeadFollow()
             }
             if (stopVelocity) {
                 headMotionClient.stopMove()
@@ -469,6 +488,28 @@ class FollowHumanTool : Tool {
     }
 
     private fun followLoop(context: ToolContext, qiContext: QiContext) {
+        if (headMotionClient.startHeadFollow(followDistance, followSpeed, HEAD_FOLLOW_HEARTBEAT_S)) {
+            synchronized(stateLock) {
+                usingHeadFollow = true
+            }
+            Log.i(
+                TAG,
+                String.format(
+                    Locale.US,
+                    "Follow loop delegated to 15Hz head controller (speed=%.2f m/s, distance=%.2f m)",
+                    followSpeed,
+                    followDistance
+                )
+            )
+            try {
+                runHeadFollowMonitor(context)
+            } finally {
+                Log.i(TAG, "Head follow monitor ended")
+                cleanup()
+            }
+            return
+        }
+
         var useVelocityControl = headMotionClient.isAvailable()
         synchronized(stateLock) {
             usingHeadVelocity = useVelocityControl
@@ -819,6 +860,53 @@ class FollowHumanTool : Tool {
         } finally {
             Log.i(TAG, "Follow loop ended")
             cleanup()
+        }
+    }
+
+    private fun runHeadFollowMonitor(context: ToolContext) {
+        var consecutivePollFailures = 0
+        while (context.isActive && !shouldStop.get() && isCurrentlyFollowing()) {
+            try {
+                Thread.sleep(HEAD_FOLLOW_POLL_MS)
+            } catch (_: InterruptedException) {
+                Log.i(TAG, "Head follow monitor interrupted")
+                break
+            }
+            if (!context.isActive || shouldStop.get() || !isCurrentlyFollowing()) break
+
+            val status = headMotionClient.pollHeadFollowStatus()
+            if (status == null) {
+                consecutivePollFailures++
+                if (consecutivePollFailures >= MAX_HEAD_FOLLOW_POLL_FAILURES) {
+                    Log.e(TAG, "Lost connection to head follow controller after $consecutivePollFailures polls")
+                    if (!shouldStop.get()) {
+                        context.sendAsyncUpdate(
+                            "[FOLLOW INTERRUPTED] Lost connection to Pepper's movement controller.",
+                            true
+                        )
+                    }
+                    break
+                }
+                continue
+            }
+            consecutivePollFailures = 0
+
+            if (!status.active) {
+                Log.i(TAG, "Head follow controller stopped (state=${status.state}, reason=${status.reason})")
+                if (!shouldStop.get()) {
+                    when (status.state) {
+                        "lost" -> context.sendAsyncUpdate(
+                            "[FOLLOW INTERRUPTED] Pepper has lost track of the person. Ask the user if they want to restart following.",
+                            true
+                        )
+                        "error" -> context.sendAsyncUpdate(
+                            "[FOLLOW INTERRUPTED] Pepper stopped following (${status.reason.ifEmpty { "safety check" }}).",
+                            true
+                        )
+                    }
+                }
+                break
+            }
         }
     }
 

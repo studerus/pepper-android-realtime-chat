@@ -1093,6 +1093,8 @@ def background_tracking_loop():
             else:
                 CACHED_PEOPLE = people
                 LAST_UPDATE_MS = update_ms
+                if FOLLOW_ACTIVE:
+                    push_follow_hints(people)
             
             # Broadcast to WebSocket clients if data changed
             if people is not None and WEBSOCKET_AVAILABLE and get_client_count() > 0:
@@ -1214,7 +1216,28 @@ def resume_awareness():
         return False
 
 
-def proxy_camera_daemon_json(path_and_query, timeout=0.6):
+FOLLOW_ACTIVE = False
+
+
+def push_follow_hints(people):
+    """Push fresh face-tracker (x, y) positions to camera_daemon as secondary follow fallback."""
+    pts = []
+    for p in (people or []):
+        try:
+            dist = float(p.get('distance', 0.0))
+            yaw_deg = float(p.get('world_yaw', 0.0))
+            age_ms = int(p.get('time_since_seen_ms', 9999))
+            if age_ms <= 800 and 0.15 < dist < 6.0 and math.isfinite(yaw_deg):
+                yaw_rad = math.radians(yaw_deg)
+                x = dist * math.cos(yaw_rad)
+                y = dist * math.sin(yaw_rad)
+                pts.append(f"{x:.3f},{y:.3f}")
+        except Exception:
+            pass
+    proxy_camera_daemon_json(f"/follow_hint?pts={';'.join(pts)}", timeout=0.2)
+
+
+def proxy_camera_daemon_json(path_and_query, timeout=1.5):
     """Forward a lightweight JSON request to the local NAOqi camera daemon."""
     try:
         with closing(http.client.HTTPConnection(CAMERA_DAEMON_HOST, CAMERA_DAEMON_PORT, timeout=timeout)) as conn:
@@ -1503,6 +1526,19 @@ class FaceHandler(BaseHTTPRequestHandler):
         elif parsed.path == '/motion/stop':
             status_code, data = proxy_camera_daemon_json('/stop_move')
             self._send_json(data, status_code)
+
+        elif parsed.path == '/follow/status':
+            global FOLLOW_ACTIVE
+            refresh = params.get('refresh', ['1'])[0]
+            status_code, data = proxy_camera_daemon_json(f"/follow_status?refresh={refresh}")
+            if status_code == 200 and isinstance(data, dict) and not data.get('active', False):
+                FOLLOW_ACTIVE = False
+            self._send_json(data, status_code)
+
+        elif parsed.path == '/follow/stop':
+            FOLLOW_ACTIVE = False
+            status_code, data = proxy_camera_daemon_json('/follow_stop')
+            self._send_json(data, status_code)
             
         else:
             self.send_error(404)
@@ -1549,6 +1585,30 @@ class FaceHandler(BaseHTTPRequestHandler):
 
         elif parsed.path == '/motion/stop':
             status_code, data = proxy_camera_daemon_json('/stop_move')
+            self._send_json(data, status_code)
+
+        elif parsed.path == '/follow/start':
+            global FOLLOW_ACTIVE
+            try:
+                content_length = int(self.headers.get('Content-Length', 0))
+                payload = json.loads(self.rfile.read(content_length).decode('utf-8')) if content_length > 0 else {}
+                dist = float(payload.get('distance', params.get('distance', ['1.0'])[0]))
+                speed = float(payload.get('speed', params.get('speed', ['0.50'])[0]))
+                hb = float(payload.get('heartbeat_s', params.get('heartbeat_s', ['4.0'])[0]))
+            except Exception:
+                self._send_json({'error': 'Invalid follow parameters'}, 400)
+                return
+            query = f"/follow_start?distance={dist:.3f}&speed={speed:.3f}&heartbeat_s={hb:.2f}"
+            status_code, data = proxy_camera_daemon_json(query, timeout=2.0)
+            if status_code == 200 and isinstance(data, dict) and data.get('active', False):
+                FOLLOW_ACTIVE = True
+                if CACHED_PEOPLE:
+                    push_follow_hints(CACHED_PEOPLE)
+            self._send_json(data, status_code)
+
+        elif parsed.path == '/follow/stop':
+            FOLLOW_ACTIVE = False
+            status_code, data = proxy_camera_daemon_json('/follow_stop', timeout=2.0)
             self._send_json(data, status_code)
 
         elif parsed.path == '/settings':
