@@ -209,7 +209,7 @@ class SettingsRepository private constructor(
         set(value) = settings.edit().putString(KEY_TURN_DETECTION_TYPE, value).apply()
 
     var vadThreshold: Float
-        get() = settings.getFloat(KEY_VAD_THRESHOLD, 0.5f)
+        get() = settings.getFloat(KEY_VAD_THRESHOLD, 0.65f)
         set(value) = settings.edit().putFloat(KEY_VAD_THRESHOLD, value).apply()
 
     var prefixPadding: Int
@@ -229,7 +229,7 @@ class SettingsRepository private constructor(
         }
 
     var noiseReduction: String
-        get() = settings.getString(KEY_NOISE_REDUCTION, "off") ?: "off"
+        get() = settings.getString(KEY_NOISE_REDUCTION, "far_field") ?: "far_field"
         set(value) = settings.edit().putString(KEY_NOISE_REDUCTION, value).apply()
 
     var eagerness: String

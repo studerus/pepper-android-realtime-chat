@@ -129,4 +129,35 @@ class RealtimeAudioInputManagerTest {
         assertEquals(1, work.size)
         verify(recorder, times(1)).startRecording()
     }
+
+    @Test fun `OpenAI start and stop clear server input audio buffer while Google does not`() {
+        recorder()
+        manager.isGoogleProvider = false
+        assertTrue(manager.start())
+        verify(session, times(1)).clearInputAudioBuffer()
+        manager.stop()
+        verify(session, times(2)).clearInputAudioBuffer()
+
+        clearInvocations(session)
+        recorder()
+        manager.isGoogleProvider = true
+        assertTrue(manager.start())
+        manager.stop()
+        verify(session, never()).clearInputAudioBuffer()
+        verify(session, times(1)).sendGoogleAudioStreamEnd()
+    }
+
+    @Test fun `TurnManager runs onExitSpeaking before onEnterListening`() {
+        val order = mutableListOf<String>()
+        val tm = TurnManager(object : TurnManager.Callbacks {
+            override fun onEnterListening() { order.add("enter_listening") }
+            override fun onEnterThinking() { order.add("enter_thinking") }
+            override fun onEnterSpeaking() { order.add("enter_speaking") }
+            override fun onExitSpeaking() { order.add("exit_speaking") }
+        })
+        tm.setState(TurnManager.State.SPEAKING)
+        order.clear()
+        tm.setState(TurnManager.State.LISTENING)
+        assertEquals(listOf("exit_speaking", "enter_listening"), order)
+    }
 }

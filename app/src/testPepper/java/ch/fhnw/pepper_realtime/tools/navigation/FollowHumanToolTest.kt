@@ -61,4 +61,16 @@ class FollowHumanToolTest {
         assertTrue("Base amplitude should be <= 0.35 to match speech loudness", ToneGenerator.BASE_AMPLITUDE <= 0.35)
         assertTrue("Base amplitude should remain audible", ToneGenerator.BASE_AMPLITUDE >= 0.15)
     }
+
+    @Test
+    fun `search turn spins toward the side where the person exited view`() {
+        // Exited to the left (+yaw)
+        assertTrue(FollowHumanTool.computeSearchTurnYaw(0.45, 0.0) > 0.5)
+        // Exited to the right (-yaw)
+        assertTrue(FollowHumanTool.computeSearchTurnYaw(-0.45, 0.0) < -0.5)
+        // Centered last pose, but moving briskly right -> turn right
+        assertTrue(FollowHumanTool.computeSearchTurnYaw(0.02, -0.15) < -0.5)
+        // Stationary straight ahead -> no blind spin
+        assertEquals(0.0, FollowHumanTool.computeSearchTurnYaw(0.0, 0.0), 1e-6)
+    }
 }

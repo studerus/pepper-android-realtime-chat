@@ -22,6 +22,7 @@ class RealtimeAudioInputManager internal constructor(
     private class Capture(val recorder: AudioRecord, val google: Boolean) {
         val sampleRate = if (google) 16000 else 24000
         val bufferBytes = sampleRate / 10 * 2
+        val warmupBytes = sampleRate * 2 * STARTUP_DISCARD_MS / 1000
         val active = AtomicBoolean(true)
         val released = AtomicBoolean(false)
         @Volatile var thread: Thread? = null
@@ -46,6 +47,10 @@ class RealtimeAudioInputManager internal constructor(
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord failed to initialize" }
             recorder.startRecording()
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start recording" }
+            if (!google) {
+                try { sessionManager.clearInputAudioBuffer() }
+                catch (error: Exception) { Log.w(TAG, "Could not clear input audio buffer on start", error) }
+            }
             val capture = Capture(recorder, google)
             run = capture
             current = capture
@@ -68,9 +73,14 @@ class RealtimeAudioInputManager internal constructor(
             // Stop before joining: a blocking read must be unblocked first.
             release(capture)
             current = null
-            if (capture.google && sessionManager.isConnected) {
-                try { sessionManager.sendGoogleAudioStreamEnd() }
-                catch (error: Exception) { Log.w(TAG, "Could not end audio stream", error) }
+            if (sessionManager.isConnected) {
+                if (capture.google) {
+                    try { sessionManager.sendGoogleAudioStreamEnd() }
+                    catch (error: Exception) { Log.w(TAG, "Could not end audio stream", error) }
+                } else {
+                    try { sessionManager.clearInputAudioBuffer() }
+                    catch (error: Exception) { Log.w(TAG, "Could not clear input audio buffer on stop", error) }
+                }
             }
             onCaptureChanged?.invoke(false)
             capture
@@ -87,6 +97,7 @@ class RealtimeAudioInputManager internal constructor(
         try {
             val buffer = ByteArray(run.bufferBytes)
             var errors = 0
+            var discardedBytes = 0
             var reportAt = SystemClock.elapsedRealtime()
             var capturedBytes = 0L
             var maxReadMs = 0L
@@ -100,6 +111,11 @@ class RealtimeAudioInputManager internal constructor(
                     when {
                         bytesRead > 0 -> {
                             errors = 0
+                            // Discard initial ~100ms to drop AudioRecord startup DC pop without clipping speech.
+                            if (discardedBytes < run.warmupBytes) {
+                                discardedBytes += bytesRead
+                                continue
+                            }
                             val sendStarted = SystemClock.elapsedRealtime()
                             synchronized(lock) {
                                 if (current === run && run.active.get()) sendAudioChunk(run, buffer, bytesRead)
@@ -159,6 +175,7 @@ class RealtimeAudioInputManager internal constructor(
 
     companion object {
         private const val TAG = "RealtimeAudioInput"
+        internal const val STARTUP_DISCARD_MS = 100
 
         @RequiresPermission(Manifest.permission.RECORD_AUDIO)
         private fun createAudioRecord(sampleRate: Int, preferredBuffer: Int): AudioRecord {

@@ -25,12 +25,12 @@ data class SettingsState(
     val transcriptionLanguage: String = "",
     val transcriptionPrompt: String = "",
     val turnDetectionType: String = "server_vad",
-    val vadThreshold: Float = 0.5f,
+    val vadThreshold: Float = 0.65f,
     val prefixPadding: Int = 300,
     val silenceDuration: Int = 500,
     val idleTimeout: Int? = null,
     val eagerness: String = "auto",
-    val noiseReduction: String = "off",
+    val noiseReduction: String = "far_field",
     val openAiReasoningEffort: String = "low",
     
     // Google Live API Settings

@@ -485,6 +485,14 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
     }
 
     /**
+     * Clears any uncommitted input audio buffered on OpenAI/Azure/x.ai Realtime servers
+     * so residual tail audio from a previous turn cannot trigger phantom VAD detections.
+     */
+    fun clearInputAudioBuffer(): Boolean {
+        return send("""{"type":"input_audio_buffer.clear"}""")
+    }
+
+    /**
      * Send audio chunk to Google Live API.
      * Uses 16kHz PCM16 mono format for optimal Pepper tablet performance.
      *

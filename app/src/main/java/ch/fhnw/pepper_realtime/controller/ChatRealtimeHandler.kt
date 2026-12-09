@@ -339,33 +339,39 @@ class ChatRealtimeHandler(
     }
 
     override fun onUserTranscriptCompleted(itemId: String?, transcript: String?) {
-        if (!transcript.isNullOrEmpty()) {
-            viewModel.noteUserInput()
-            // For Google Live API (itemId is null): append to last user message or create new
-            if (itemId == null) {
-                val list = viewModel.messageList.value
-                val lastMessage = list?.lastOrNull()
-                
-                if (lastMessage != null && lastMessage.sender == ChatMessage.Sender.USER) {
-                    // Append to existing user message
-                    viewModel.appendToLastUserMessage(transcript)
-                } else {
-                    // Create new user message
-                    val msg = ChatMessage(transcript, ChatMessage.Sender.USER)
-                    viewModel.addMessage(msg)
-                }
-                return
+        val clean = transcript?.trim()
+        if (clean.isNullOrEmpty()) {
+            // Remove empty "..." placeholder created on phantom VAD speech_started.
+            if (itemId != null) {
+                viewModel.removeMessageByItemId(itemId)
             }
+            return
+        }
+        viewModel.noteUserInput()
+        // For Google Live API (itemId is null): append to last user message or create new
+        if (itemId == null) {
+            val list = viewModel.messageList.value
+            val lastMessage = list?.lastOrNull()
             
-            // For OpenAI/Azure (has itemId): use placeholder system
-            val updated = viewModel.updateMessageByItemId(itemId, transcript)
-
-            if (!updated) {
-                Log.w(TAG, "No placeholder found for item $itemId, adding new message")
-                val msg = ChatMessage(transcript, ChatMessage.Sender.USER)
-                msg.itemId = itemId
+            if (lastMessage != null && lastMessage.sender == ChatMessage.Sender.USER) {
+                // Append to existing user message
+                viewModel.appendToLastUserMessage(clean)
+            } else {
+                // Create new user message
+                val msg = ChatMessage(clean, ChatMessage.Sender.USER)
                 viewModel.addMessage(msg)
             }
+            return
+        }
+        
+        // For OpenAI/Azure (has itemId): use placeholder system
+        val updated = viewModel.updateMessageByItemId(itemId, clean)
+
+        if (!updated) {
+            Log.w(TAG, "No placeholder found for item $itemId, adding new message")
+            val msg = ChatMessage(clean, ChatMessage.Sender.USER)
+            msg.itemId = itemId
+            viewModel.addMessage(msg)
         }
     }
 

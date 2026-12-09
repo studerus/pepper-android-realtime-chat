@@ -570,6 +570,17 @@ class ChatViewModel @Inject constructor(
         return found
     }
 
+    fun removeMessageByItemId(itemId: String?): Boolean {
+        if (itemId == null) return false
+        var removed = false
+        _messageList.update { current ->
+            val filtered = current.filterNot { it.itemId == itemId }
+            removed = filtered.size != current.size
+            filtered
+        }
+        return removed
+    }
+
     fun clearMessages() {
         _messageList.value = emptyList()
         // Clear cached item ID to prevent truncate errors on non-existent items

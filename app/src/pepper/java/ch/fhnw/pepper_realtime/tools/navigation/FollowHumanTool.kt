@@ -56,13 +56,19 @@ class FollowHumanTool : Tool {
         private const val TAG = "FollowHumanTool"
         internal const val DEFAULT_DISTANCE_M = 1.0
         internal const val DEFAULT_SPEED_MPS = 0.50
-        internal const val LOOP_TICK_MS = 250L
+        internal const val LOOP_TICK_MS = 150L
         internal const val LOST_TIMEOUT_MS = 6000L
+        internal const val SEARCH_START_DELAY_MS = 350L
+        internal const val SEARCH_TURN_STEP_RAD = 0.96 // ~55 degrees per search turn step
+        internal const val MAX_SEARCH_SPINS = 2
+        internal const val SEARCH_TURN_SPEED = 0.55f
         internal const val DISTANCE_DEADZONE_M = 0.25
-        internal const val TURN_DEADZONE_RAD = 0.35 // ~20 degrees
+        internal const val TURN_DEADZONE_RAD = 0.21 // ~12 degrees so base rotates early
         internal const val REACQUIRE_RADIUS_M = 1.5
         internal const val TARGET_UPDATE_THRESHOLD_M = 0.20
-        internal const val TARGET_UPDATE_YAW_RAD = 0.25
+        internal const val TARGET_UPDATE_YAW_RAD = 0.20
+        internal const val REPLAN_DIST_THRESHOLD_M = 0.80
+        internal const val REPLAN_YAW_THRESHOLD_RAD = 0.52 // ~30 degrees -> cancel stale GoTo and turn immediately
         internal const val MAX_CONSECUTIVE_OBSTACLE_FAILURES = 2
 
         private val stateLock = Any()
@@ -209,6 +215,23 @@ class FollowHumanTool : Tool {
             }
             return bestRobotIndex
         }
+
+        /**
+         * Determines the in-place search turn angle (radians, +left / -right) toward the side
+         * where the tracked person exited the camera's field of view.
+         */
+        internal fun computeSearchTurnYaw(
+            lastSeenYaw: Double,
+            lastYawDelta: Double,
+            stepRad: Double = SEARCH_TURN_STEP_RAD
+        ): Double {
+            val dir = when {
+                abs(lastSeenYaw) >= 0.12 -> if (lastSeenYaw > 0.0) 1.0 else -1.0
+                abs(lastYawDelta) >= 0.05 -> if (lastYawDelta > 0.0) 1.0 else -1.0
+                else -> 0.0
+            }
+            return dir * stepRad
+        }
     }
 
     override fun getName(): String = "follow_human"
@@ -347,6 +370,11 @@ class FollowHumanTool : Tool {
         var lostSinceMs = 0L
         var consecutiveObstacleFailures = 0
         var lastGoToFuture: Future<Void>? = null
+        var lastSeenYaw = 0.0
+        var lastYawDelta = 0.0
+        var hasSeenYaw = false
+        var isSearching = false
+        var searchSpinsAttempted = 0
 
         try {
             while (context.isActive && !shouldStop.get() && isCurrentlyFollowing()) {
@@ -382,7 +410,8 @@ class FollowHumanTool : Tool {
                         val now = System.currentTimeMillis()
                         if (lostSinceMs == 0L) {
                             lostSinceMs = now
-                            Log.w(TAG, "Human temporarily lost - continuing toward last known position")
+                            Log.w(TAG, String.format(Locale.US, "Human lost (lastYaw=%.0f°, delta=%.0f°)",
+                                Math.toDegrees(lastSeenYaw), Math.toDegrees(lastYawDelta)))
                         }
                         val lostDurationMs = now - lostSinceMs
                         if (lostDurationMs >= LOST_TIMEOUT_MS) {
@@ -393,12 +422,73 @@ class FollowHumanTool : Tool {
                             )
                             break
                         }
+
+                        // Actively spin head + base toward the direction where the person left the FOV.
+                        val searchYaw = if (hasSeenYaw) computeSearchTurnYaw(lastSeenYaw, lastYawDelta) else 0.0
+                        val currentRunning = lastGoToFuture != null && !lastGoToFuture!!.isDone
+                        if (lostDurationMs >= SEARCH_START_DELAY_MS &&
+                            searchYaw != 0.0 &&
+                            searchSpinsAttempted < MAX_SEARCH_SPINS &&
+                            (!isSearching || !currentRunning)
+                        ) {
+                            if (currentRunning) {
+                                lastGoToFuture?.requestCancellation()
+                                lastGoToFuture = null
+                            }
+                            searchSpinsAttempted++
+                            isSearching = true
+
+                            // Sweep head ahead in the search direction
+                            val gazeX = 2.0 * cos(searchYaw)
+                            val gazeY = 2.0 * sin(searchYaw)
+                            gazeFreeFrame.update(
+                                robotFrame,
+                                TransformBuilder.create().fromTranslation(Vector3(gazeX, gazeY, 1.2)),
+                                0L
+                            )
+                            hasGazeAnchor = true
+                            if (!lookAtStarted) {
+                                lookAtStarted = startHeadTracking(context, qiContext, gazeFreeFrame.frame())
+                            }
+
+                            // Spin base quickly in place toward the exit side
+                            navFreeFrame.update(robotFrame, create2DTransform(0.0, 0.0, searchYaw), 0L)
+                            hasNavAnchor = true
+                            val spinGoTo = GoToBuilder.with(qiContext)
+                                .withFrame(navFreeFrame.frame())
+                                .withMaxSpeed(SEARCH_TURN_SPEED)
+                                .withFinalOrientationPolicy(OrientationPolicy.ALIGN_X)
+                                .build()
+                            val future = context.startRobotAction { spinGoTo.async().run() }
+                            lastGoToFuture = future
+                            synchronized(stateLock) {
+                                activeGoTo?.removeAllOnStartedListeners()
+                                activeGoTo = spinGoTo
+                                activeGoToFuture = future
+                            }
+                            Log.i(
+                                TAG,
+                                String.format(
+                                    Locale.US,
+                                    "Search spin %d/%d toward %.0f°",
+                                    searchSpinsAttempted, MAX_SEARCH_SPINS, Math.toDegrees(searchYaw)
+                                )
+                            )
+                        }
                         Thread.sleep(LOOP_TICK_MS)
                         continue
                     }
 
-                    // Person is visible again
+                    // Person is visible again -> abort any ongoing search spin immediately.
                     lostSinceMs = 0L
+                    searchSpinsAttempted = 0
+                    if (isSearching) {
+                        isSearching = false
+                        if (lastGoToFuture != null && !lastGoToFuture!!.isDone) {
+                            lastGoToFuture?.requestCancellation()
+                            lastGoToFuture = null
+                        }
+                    }
 
                     // 1. Update world-anchored gaze frame and ensure HEAD_ONLY LookAt is active
                     val headFrame = targetHuman.headFrame
@@ -417,13 +507,47 @@ class FollowHumanTool : Tool {
                         continue
                     }
 
+                    val currentYaw = atan2(humanInRobot.y, humanInRobot.x)
+                    if (hasSeenYaw) {
+                        lastYawDelta = atan2(sin(currentYaw - lastSeenYaw), cos(currentYaw - lastSeenYaw))
+                    }
+                    lastSeenYaw = currentYaw
+                    hasSeenYaw = true
+
                     val target = computeFollowTarget(humanInRobot.x, humanInRobot.y, followDistance)
                     val targetTransform = create2DTransform(target.x, target.y, target.yaw)
 
-                    val goToRunning = lastGoToFuture != null && !lastGoToFuture!!.isDone
+                    var goToRunning = lastGoToFuture != null && !lastGoToFuture!!.isDone
                     if (target.shouldMove) {
+                        val (distDelta, yawDelta) = if (hasNavAnchor) {
+                            measureTargetDelta(navFreeFrame.frame(), robotFrame, target)
+                        } else {
+                            Double.MAX_VALUE to Double.MAX_VALUE
+                        }
+
+                        // If the person moved sharply sideways or far off the active GoTo path,
+                        // cancel the stale GoTo so Pepper turns immediately instead of finishing the old path.
+                        val needsImmediateReplan = goToRunning && (
+                            distDelta >= REPLAN_DIST_THRESHOLD_M ||
+                                yawDelta >= REPLAN_YAW_THRESHOLD_RAD
+                            )
+                        if (needsImmediateReplan) {
+                            Log.d(
+                                TAG,
+                                String.format(
+                                    Locale.US,
+                                    "Replanning GoTo immediately (distDelta=%.2fm, yawDelta=%.0f°)",
+                                    distDelta, Math.toDegrees(yawDelta)
+                                )
+                            )
+                            lastGoToFuture?.requestCancellation()
+                            lastGoToFuture = null
+                            goToRunning = false
+                        }
+
                         val shouldUpdateNavFrame = !hasNavAnchor || !goToRunning ||
-                            targetMovedSignificantly(navFreeFrame.frame(), robotFrame, target)
+                            distDelta >= TARGET_UPDATE_THRESHOLD_M ||
+                            yawDelta >= TARGET_UPDATE_YAW_RAD
 
                         if (shouldUpdateNavFrame) {
                             navFreeFrame.update(robotFrame, targetTransform, 0L)
@@ -524,11 +648,11 @@ class FollowHumanTool : Tool {
         return humans[idx]
     }
 
-    private fun targetMovedSignificantly(
+    private fun measureTargetDelta(
         currentNavFrame: Frame,
         robotFrame: Frame,
         newTarget: FollowTarget
-    ): Boolean {
+    ): Pair<Double, Double> {
         return try {
             val cur = currentNavFrame.computeTransform(robotFrame).transform
             val dx = newTarget.x - cur.translation.x
@@ -539,9 +663,9 @@ class FollowHumanTool : Tool {
                 1.0 - 2.0 * (cur.rotation.y * cur.rotation.y + cur.rotation.z * cur.rotation.z)
             )
             val yawDelta = abs(atan2(sin(newTarget.yaw - curYaw), cos(newTarget.yaw - curYaw)))
-            distDelta >= TARGET_UPDATE_THRESHOLD_M || yawDelta >= TARGET_UPDATE_YAW_RAD
+            distDelta to yawDelta
         } catch (_: Exception) {
-            true
+            Double.MAX_VALUE to Double.MAX_VALUE
         }
     }
 

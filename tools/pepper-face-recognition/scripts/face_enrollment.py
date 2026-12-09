@@ -12,11 +12,12 @@ class EnrollmentError(Exception):
     pass
 
 
-def best_sample(pose, read, detect, encode, timeout=6):
+def best_sample(pose, read, detect, encode, timeout=8):
     deadline = time.monotonic() + timeout
     last_stamp = previous = best = None
     stable = 0
     reason = "camera"
+    last_diag = ""
     while time.monotonic() < deadline:
         time.sleep(0.08)
         frame = read()
@@ -45,32 +46,43 @@ def best_sample(pose, read, detect, encode, timeout=6):
             x, y, w, h = map(int, face[:4])
             height, width = image.shape[:2]
             if min(w, h) < 65:
+                last_diag = f"size={w}x{h}"
                 raise EnrollmentError("too_far")
             if x < 0 or y < 0 or x+w > width or y+h > height:
+                last_diag = f"box=({x},{y},{w},{h}) img={width}x{height}"
                 raise EnrollmentError("center")
             ratio, _ = calculate_head_direction(face)
             if ((pose == "front" and abs(ratio) > .25) or
-                    (pose == "left" and not (.15 <= ratio <= .55)) or
-                    (pose == "right" and not (-.55 <= ratio <= -.15))):
+                    (pose == "left" and not (.12 <= ratio <= .78)) or
+                    (pose == "right" and not (-.78 <= ratio <= -.12))):
+                last_diag = f"ratio={ratio:.2f}"
                 raise EnrollmentError("pose")
             center = np.array([x+w/2, y+h/2])
             angles = np.array([head["head_yaw"], head["head_pitch"]])
             current = center, angles, w
             old, previous = previous, current
-            if (old is None or np.linalg.norm(center-old[0]) > .07*w or
-                    np.max(np.abs(angles-old[1])) > 1.2 or abs(w-old[2]) > .1*w):
+            if (old is None or np.linalg.norm(center-old[0]) > .12*w or
+                    np.max(np.abs(angles-old[1])) > 2.0 or abs(w-old[2]) > .15*w):
+                if old is not None:
+                    dc = float(np.linalg.norm(center-old[0]))
+                    da = float(np.max(np.abs(angles-old[1])))
+                    last_diag = f"ratio={ratio:.2f} d_center={dc:.1f}px/{.12*w:.1f} d_ang={da:.2f} dw={abs(w-old[2])}"
+                else:
+                    last_diag = f"ratio={ratio:.2f} waiting_next_frame"
                 stable, best, reason = 0, None, "hold_still"
                 continue
             crop = image[y:y+h, x:x+w]
             gray = cv2.cvtColor(cv2.resize(crop, (96, 96)), cv2.COLOR_BGR2GRAY)
             score = cv2.Laplacian(gray, cv2.CV_64F).var()
-            if score < 45:
+            if score < 20:
+                last_diag = f"ratio={ratio:.2f} blur={score:.1f}<20"
                 raise EnrollmentError("blur")
             if best is None or score > best[0]:
                 best = score, image, face.copy()
             stable += 1
-            if stable >= 3:
+            if stable >= 2:
                 _, selected, target = best
+                print(f"[Enrollment] pose={pose} accepted: ratio={ratio:.2f} blur={best[0]:.1f} size={w}x{h}")
                 x, y, w, h = map(int, target[:4])
                 pad = int(max(w, h)*.25)
                 crop = selected[max(0,y-pad):y+h+pad, max(0,x-pad):x+w+pad]
@@ -79,6 +91,7 @@ def best_sample(pose, read, detect, encode, timeout=6):
         except EnrollmentError as exc:
             reason = str(exc)
             stable, best, previous = 0, None, None
+    print(f"[Enrollment] pose={pose} failed: reason={reason} ({last_diag})")
     raise EnrollmentError(reason)
 
 

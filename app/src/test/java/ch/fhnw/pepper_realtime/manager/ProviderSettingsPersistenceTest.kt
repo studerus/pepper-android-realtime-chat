@@ -116,4 +116,11 @@ class ProviderSettingsPersistenceTest {
         val repo = repository()
         assertEquals("gpt-transcribe", repo.transcriptionModel)
     }
+
+    @Test fun `OpenAI noise reduction and VAD threshold use robot-friendly defaults`() {
+        val repo = repository()
+        whenever(prefs.getFloat(any(), any())).thenAnswer { it.getArgument<Float>(1) }
+        assertEquals("far_field", repo.noiseReduction)
+        assertEquals(0.65f, repo.vadThreshold, 1e-4f)
+    }
 }
