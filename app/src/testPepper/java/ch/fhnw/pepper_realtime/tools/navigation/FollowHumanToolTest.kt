@@ -73,4 +73,40 @@ class FollowHumanToolTest {
         // Stationary straight ahead -> no blind spin
         assertEquals(0.0, FollowHumanTool.computeSearchTurnYaw(0.0, 0.0), 1e-6)
     }
+
+    @Test
+    fun `follow velocity turns immediately on sideways drift and curves forward when aligned`() {
+        // Inside distance and yaw deadzone -> stop cleanly
+        val idle = FollowHumanTool.computeFollowVelocity(1.10, 0.03, 1.0, 0.50)
+        assertEquals(0.0, idle.vx, 1e-6)
+        assertEquals(0.0, idle.vtheta, 1e-6)
+
+        // Straight ahead at 2.5m -> full forward speed, no spin
+        val straight = FollowHumanTool.computeFollowVelocity(2.5, 0.0, 1.0, 0.50)
+        assertEquals(0.50, straight.vx, 1e-4)
+        assertEquals(0.0, straight.vtheta, 1e-6)
+
+        // Drifting ~17° left at 2.0m -> turns left smoothly while moving forward
+        val drift = FollowHumanTool.computeFollowVelocity(1.91, 0.58, 1.0, 0.50)
+        assertTrue("Expected positive left turn velocity", drift.vtheta > 0.3)
+        assertTrue("Expected forward velocity while aligned", drift.vx > 0.2 && drift.vx <= 0.50)
+
+        // Sharply sideways at 75° right -> spin in place first (vx == 0)
+        val sharp = FollowHumanTool.computeFollowVelocity(0.4, -1.5, 1.0, 0.50)
+        assertEquals(0.0, sharp.vx, 1e-6)
+        assertTrue("Expected fast right spin", sharp.vtheta < -0.8)
+    }
+
+    @Test
+    fun `smooth velocity ramps acceleration gently and stops immediately`() {
+        val prev = FollowHumanTool.VelocityCommand(0.0, 0.0)
+        val desired = FollowHumanTool.VelocityCommand(0.50, 0.90)
+        val step1 = FollowHumanTool.smoothVelocity(prev, desired)
+        assertEquals(FollowHumanTool.MAX_VX_ACCEL_PER_TICK, step1.vx, 1e-6)
+        assertEquals(FollowHumanTool.MAX_VTHETA_DELTA_PER_TICK, step1.vtheta, 1e-6)
+
+        val stopped = FollowHumanTool.smoothVelocity(desired, FollowHumanTool.VelocityCommand(0.0, 0.0))
+        assertEquals(0.0, stopped.vx, 1e-6)
+        assertEquals(0.0, stopped.vtheta, 1e-6)
+    }
 }

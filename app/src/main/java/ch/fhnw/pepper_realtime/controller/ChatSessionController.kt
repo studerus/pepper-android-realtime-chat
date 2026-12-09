@@ -62,6 +62,7 @@ class ChatSessionController @Inject constructor(
     companion object {
         private const val TAG = "ChatSessionController"
         internal const val CONNECTION_TIMEOUT_MS = 20_000L
+        internal const val INTERRUPT_SETTLE_DELAY_MS = 200L
     }
 
     private class ConnectionAttempt(val session: ChatWorkRegistry.Session, val resumeHandle: String? = null) {
@@ -142,7 +143,7 @@ class ChatSessionController @Inject constructor(
             sentItem
         }
         if (!sent || !requestResponse) return
-        if (waitForInterrupt) delay(50)
+        if (waitForInterrupt) delay(INTERRUPT_SETTLE_DELAY_MS)
         if (allowInterrupt) {
             inActiveOperation(session, operation) { startMessageResponse(text, isGoogle) }
             return
@@ -224,6 +225,33 @@ class ChatSessionController @Inject constructor(
             // OpenAI needs explicit response.create
             // Skip if requestResponse=false (tool already announced, no follow-up needed)
             if (!isGoogle && requestResponse) {
+                val session = workRegistry.current
+                if (session != null) {
+                    // Serialize response.create with message sends and wait for any in-flight
+                    // response (or interrupt settle) to finish before requesting the tool follow-up
+                    // to avoid OpenAI's conversation_already_has_active_response error.
+                    session.lifetime.launchIn(applicationScope, ioDispatcher) {
+                        while (true) {
+                            viewModel.isResponseGenerating.first { !it }
+                            val handled = messageResponseMutex.withLock {
+                                inActiveOperation(session, session.lifetime) {
+                                    if (viewModel.isResponseGenerating.value) return@inActiveOperation false
+                                    if (!sessionManager.isConnected) return@inActiveOperation true
+                                    viewModel.setResponseGenerating(true)
+                                    if (!sessionManager.requestResponse()) {
+                                        viewModel.setResponseGenerating(false)
+                                        Log.e(TAG, "Failed to send tool response request")
+                                    } else if (turnManager != null && turnManager.state != TurnManager.State.SPEAKING) {
+                                        turnManager.setState(TurnManager.State.THINKING)
+                                    }
+                                    true
+                                }
+                            }
+                            if (handled) return@launchIn
+                        }
+                    }
+                    return
+                }
                 viewModel.setResponseGenerating(true)
                 val sentToolResponse = sessionManager.requestResponse()
                 if (!sentToolResponse) {

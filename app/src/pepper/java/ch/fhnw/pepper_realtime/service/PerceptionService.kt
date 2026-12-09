@@ -366,6 +366,38 @@ class PerceptionService {
         }
     }
 
+    data class HeadTrackPosition(
+        val trackId: Int,
+        val x: Double,
+        val y: Double,
+        val distance: Double,
+        val yawRad: Double
+    )
+
+    /**
+     * Returns fresh head-server tracked humans in Pepper's torso frame (+x forward, +y left).
+     * Used as a complementary tracking source for smooth human following when QiSDK drops a track.
+     */
+    fun getFreshHeadTrackedHumans(maxAgeMs: Long = 1000L): List<HeadTrackPosition> {
+        val latest = approachFeed?.latest ?: return emptyList()
+        val packetAgeMs = SystemClock.elapsedRealtime() - latest.receivedElapsedMs
+        if (packetAgeMs !in 0..maxAgeMs) return emptyList()
+        return latest.people.mapNotNull { person ->
+            val dist = person.distance.toDouble()
+            val yawDeg = person.worldYaw.toDouble()
+            if (!dist.isFinite() || dist <= 0.1 || dist > 6.0 || !yawDeg.isFinite()) return@mapNotNull null
+            if (person.timeSinceSeenMs > maxAgeMs) return@mapNotNull null
+            val yawRad = Math.toRadians(yawDeg)
+            HeadTrackPosition(
+                trackId = person.trackId,
+                x = dist * kotlin.math.cos(yawRad),
+                y = dist * kotlin.math.sin(yawRad),
+                distance = dist,
+                yawRad = yawRad
+            )
+        }
+    }
+
     /**
      * Get all QiSDK Human objects (for backward compatibility).
      * Note: Prefer using head-based perception data instead.

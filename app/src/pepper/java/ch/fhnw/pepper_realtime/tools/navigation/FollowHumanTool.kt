@@ -3,6 +3,7 @@ package ch.fhnw.pepper_realtime.tools.navigation
 import android.util.Log
 import ch.fhnw.pepper_realtime.robot.MotionValidation
 import ch.fhnw.pepper_realtime.robot.RobotSafetyGuard
+import ch.fhnw.pepper_realtime.service.PerceptionService
 import ch.fhnw.pepper_realtime.tools.Tool
 import ch.fhnw.pepper_realtime.tools.ToolContext
 import ch.fhnw.pepper_realtime.tools.startRobotAction
@@ -28,20 +29,16 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sign
 import kotlin.math.sin
 
 /**
  * Tool for making Pepper continuously follow a human at a specified distance.
  *
- * Improvements over naive attached-frame GoTo:
- * - Target point is computed along the robot->human line (works even when the person walks away
- *   with their back turned, instead of projecting ahead of the person's face).
- * - Runs a parallel HEAD_ONLY LookAt on a world-anchored FreeFrame so Pepper keeps the person
- *   in the camera view around turns.
- * - Uses configurable higher GoTo max speed (default 0.50 m/s) with dynamic FreeFrame updates
- *   instead of stop-and-go blocking + 500 ms sleeps.
- * - Maintains target continuity (prefers the person closest to the last tracked world position)
- *   and allows up to 6 seconds of recovery while continuing toward the last known location.
+ * Uses smooth 10 Hz velocity control via Pepper's head NAOqi ALMotion service (with built-in
+ * laser collision protection and dead-man watchdog) combined with dual-source tracking
+ * (QiSDK HumanAwareness + head-server perception fallback) and a parallel QiSDK HEAD_ONLY LookAt.
+ * Falls back cleanly to QiSDK GoTo if the head motion endpoint is unavailable.
  */
 class FollowHumanTool : Tool {
 
@@ -52,27 +49,66 @@ class FollowHumanTool : Tool {
         val shouldMove: Boolean
     )
 
+    internal data class VelocityCommand(
+        val vx: Double,
+        val vtheta: Double
+    )
+
+    private data class TrackedObservation(
+        val x: Double,
+        val y: Double,
+        val headFrame: Frame?,
+        val source: String
+    )
+
     companion object {
         private const val TAG = "FollowHumanTool"
         internal const val DEFAULT_DISTANCE_M = 1.0
         internal const val DEFAULT_SPEED_MPS = 0.50
-        internal const val LOOP_TICK_MS = 150L
+
+        // Velocity mode (10 Hz smooth ALMotion.move via head server)
+        internal const val VELOCITY_TICK_MS = 100L
+        internal const val VELOCITY_TTL_MS = 600
+        internal const val YAW_VEL_DEADZONE_RAD = 0.10 // ~6 degrees
+        internal const val DIST_VEL_DEADZONE_M = 0.18
+        internal const val KP_YAW = 1.45
+        internal const val KP_DIST = 0.65
+        internal const val MIN_TURN_SPEED_RAD_S = 0.22
+        internal const val MAX_TURN_SPEED_RAD_S = 0.90 // ~52 deg/s
+        internal const val MIN_LINEAR_SPEED_MPS = 0.08
+        internal const val TURN_IN_PLACE_YAW_RAD = 0.96 // ~55 degrees
+        internal const val MAX_VX_ACCEL_PER_TICK = 0.12
+        internal const val MAX_VX_DECEL_PER_TICK = 0.25
+        internal const val MAX_VTHETA_DELTA_PER_TICK = 0.35
+        internal const val SEARCH_VELOCITY_RAD_S = 0.72 // ~41 deg/s smooth spin
+        internal const val SEARCH_MAX_DURATION_MS = 3500L
+        internal const val MAX_CONSECUTIVE_VELOCITY_ERRORS = 3
+
+        // Shared tracking / recovery constants
         internal const val LOST_TIMEOUT_MS = 6000L
-        internal const val SEARCH_START_DELAY_MS = 350L
+        internal const val SEARCH_START_DELAY_MS = 250L
+        internal const val HEAD_TRACK_MAX_AGE_MS = 1000L
+        internal const val REACQUIRE_RADIUS_M = 1.5
+        internal const val LOOK_AT_RESTART_COOLDOWN_MS = 500L
+        internal const val DEFAULT_HEAD_HEIGHT_M = 1.45
+
+        // QiSDK GoTo fallback constants
+        internal const val GOTO_TICK_MS = 150L
         internal const val SEARCH_TURN_STEP_RAD = 0.96 // ~55 degrees per search turn step
         internal const val MAX_SEARCH_SPINS = 2
         internal const val SEARCH_TURN_SPEED = 0.55f
         internal const val DISTANCE_DEADZONE_M = 0.25
-        internal const val TURN_DEADZONE_RAD = 0.21 // ~12 degrees so base rotates early
-        internal const val REACQUIRE_RADIUS_M = 1.5
+        internal const val TURN_DEADZONE_RAD = 0.21 // ~12 degrees
         internal const val TARGET_UPDATE_THRESHOLD_M = 0.20
         internal const val TARGET_UPDATE_YAW_RAD = 0.20
         internal const val REPLAN_DIST_THRESHOLD_M = 0.80
-        internal const val REPLAN_YAW_THRESHOLD_RAD = 0.52 // ~30 degrees -> cancel stale GoTo and turn immediately
+        internal const val REPLAN_YAW_THRESHOLD_RAD = 0.52 // ~30 degrees
+        internal const val GOTO_CANCEL_WAIT_MS = 600L
         internal const val MAX_CONSECUTIVE_OBSTACLE_FAILURES = 2
 
         private val stateLock = Any()
         private val shouldStop = AtomicBoolean(false)
+        private val headMotionClient = HeadMotionClient()
 
         @Volatile
         private var activeGoToFuture: Future<Void>? = null
@@ -88,6 +124,9 @@ class FollowHumanTool : Tool {
 
         @Volatile
         private var isFollowing: Boolean = false
+
+        @Volatile
+        private var usingHeadVelocity: Boolean = false
 
         @Volatile
         private var activeContext: ToolContext? = null
@@ -115,6 +154,7 @@ class FollowHumanTool : Tool {
          * @return true if stopped successfully, false if not following
          */
         fun stopFollowing(owner: ToolContext? = null): Boolean {
+            val stopVelocity: Boolean
             synchronized(stateLock) {
                 if (!isFollowing || (owner != null && activeContext !== owner)) {
                     return false
@@ -124,11 +164,19 @@ class FollowHumanTool : Tool {
                 shouldStop.set(true)
                 activeGoToFuture?.requestCancellation()
                 activeLookAtFuture?.requestCancellation()
-                return true
+                stopVelocity = usingHeadVelocity
             }
+            if (stopVelocity) {
+                Thread { headMotionClient.stopMove() }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            return true
         }
 
         private fun cleanup() {
+            val stopVelocity: Boolean
             synchronized(stateLock) {
                 activeGoTo?.removeAllOnStartedListeners()
                 activeGoToFuture?.requestCancellation()
@@ -140,16 +188,82 @@ class FollowHumanTool : Tool {
                 activeLookAt = null
                 activeLookAtFuture = null
 
+                stopVelocity = usingHeadVelocity
+                usingHeadVelocity = false
                 isFollowing = false
                 activeContext = null
                 activeQiContext = null
             }
+            if (stopVelocity) {
+                headMotionClient.stopMove()
+            }
         }
 
         /**
-         * Computes the robot-relative target pose along the robot->human line, stopping
-         * [followDistance] meters in front of the human from Pepper's point of view.
-         * Independent of the human's head/body orientation.
+         * Computes smooth proportional (vx, vtheta) velocity commands for 10 Hz ALMotion.move().
+         * Turns immediately toward the human and scales forward speed by cos(yaw) so Pepper
+         * curves smoothly when aligned and spins in place when the human steps sharply sideways.
+         */
+        internal fun computeFollowVelocity(
+            humanX: Double,
+            humanY: Double,
+            followDistance: Double,
+            maxSpeed: Double = DEFAULT_SPEED_MPS
+        ): VelocityCommand {
+            val dist = hypot(humanX, humanY)
+            if (!dist.isFinite() || dist < 1e-4) {
+                return VelocityCommand(0.0, 0.0)
+            }
+            val yaw = atan2(humanY, humanX)
+
+            val vtheta = if (abs(yaw) <= YAW_VEL_DEADZONE_RAD) {
+                0.0
+            } else {
+                val mag = (abs(yaw) * KP_YAW).coerceIn(MIN_TURN_SPEED_RAD_S, MAX_TURN_SPEED_RAD_S)
+                sign(yaw) * mag
+            }
+
+            val distError = dist - followDistance
+            val alignScale = if (abs(yaw) >= TURN_IN_PLACE_YAW_RAD) {
+                0.0
+            } else {
+                cos(yaw).coerceAtLeast(0.0)
+            }
+
+            val vx = if (distError <= DIST_VEL_DEADZONE_M || alignScale <= 0.0) {
+                0.0
+            } else {
+                val raw = (distError * KP_DIST * alignScale).coerceIn(0.0, maxSpeed)
+                if (raw > 0.0 && raw < MIN_LINEAR_SPEED_MPS) MIN_LINEAR_SPEED_MPS else raw
+            }
+
+            return VelocityCommand(vx = vx, vtheta = vtheta)
+        }
+
+        /**
+         * Limits per-tick velocity changes for smooth acceleration while permitting crisp braking.
+         */
+        internal fun smoothVelocity(
+            previous: VelocityCommand,
+            desired: VelocityCommand
+        ): VelocityCommand {
+            val vx = when {
+                desired.vx == 0.0 -> 0.0
+                desired.vx > previous.vx -> (previous.vx + MAX_VX_ACCEL_PER_TICK).coerceAtMost(desired.vx)
+                else -> (previous.vx - MAX_VX_DECEL_PER_TICK).coerceAtLeast(desired.vx)
+            }
+            val vtheta = when {
+                desired.vtheta == 0.0 -> 0.0
+                desired.vtheta > previous.vtheta ->
+                    (previous.vtheta + MAX_VTHETA_DELTA_PER_TICK).coerceAtMost(desired.vtheta)
+                else ->
+                    (previous.vtheta - MAX_VTHETA_DELTA_PER_TICK).coerceAtLeast(desired.vtheta)
+            }
+            return VelocityCommand(vx = vx, vtheta = vtheta)
+        }
+
+        /**
+         * Computes the robot-relative target pose along the robot->human line (used by GoTo fallback).
          */
         internal fun computeFollowTarget(
             humanX: Double,
@@ -246,7 +360,6 @@ class FollowHumanTool : Tool {
             put(
                 "description",
                 "Make Pepper continuously follow the nearest human at a specified distance. " +
-                    "The robot will keep following until stop_follow_human is called or the person is lost. " +
                     "Use this when the user wants Pepper to follow them around."
             )
             put("parameters", JSONObject().apply {
@@ -305,8 +418,9 @@ class FollowHumanTool : Tool {
                 .toString()
         }
 
-        val humans = perceptionService.getDetectedHumans()
-        if (humans.isEmpty()) {
+        val hasQiHuman = perceptionService.getDetectedHumans().isNotEmpty()
+        val hasHeadHuman = perceptionService.getFreshHeadTrackedHumans(HEAD_TRACK_MAX_AGE_MS).isNotEmpty()
+        if (!hasQiHuman && !hasHeadHuman) {
             return JSONObject()
                 .put("error", "No human found nearby to follow. Make sure someone is visible to the robot.")
                 .toString()
@@ -315,7 +429,7 @@ class FollowHumanTool : Tool {
         synchronized(stateLock) {
             if (isFollowing) {
                 return JSONObject()
-                    .put("error", "Already following a human. Call stop_follow_human first.")
+                    .put("error", "Already following a human.")
                     .toString()
             }
 
@@ -347,8 +461,7 @@ class FollowHumanTool : Tool {
                 "message",
                 String.format(
                     Locale.US,
-                    "Pepper is now following the nearest person at %.1f meters distance. " +
-                        "Call stop_follow_human to stop.",
+                    "Pepper is now following the nearest person at %.1f meters distance.",
                     distance
                 )
             )
@@ -356,7 +469,20 @@ class FollowHumanTool : Tool {
     }
 
     private fun followLoop(context: ToolContext, qiContext: QiContext) {
-        Log.i(TAG, "Follow loop started (speed=%.2f m/s, distance=%.2f m)".format(Locale.US, followSpeed, followDistance))
+        var useVelocityControl = headMotionClient.isAvailable()
+        synchronized(stateLock) {
+            usingHeadVelocity = useVelocityControl
+        }
+        Log.i(
+            TAG,
+            String.format(
+                Locale.US,
+                "Follow loop started (mode=%s, speed=%.2f m/s, distance=%.2f m)",
+                if (useVelocityControl) "ALMotion-velocity" else "QiSDK-GoTo",
+                followSpeed,
+                followDistance
+            )
+        )
 
         val actuation = qiContext.actuation
         val mapping = qiContext.mapping
@@ -366,10 +492,12 @@ class FollowHumanTool : Tool {
 
         var hasGazeAnchor = false
         var hasNavAnchor = false
-        var lookAtStarted = false
+        var lastLookAtStartMs = 0L
         var lostSinceMs = 0L
         var consecutiveObstacleFailures = 0
+        var consecutiveVelocityErrors = 0
         var lastGoToFuture: Future<Void>? = null
+        var lastVelocity = VelocityCommand(0.0, 0.0)
         var lastSeenYaw = 0.0
         var lastYawDelta = 0.0
         var hasSeenYaw = false
@@ -378,40 +506,50 @@ class FollowHumanTool : Tool {
 
         try {
             while (context.isActive && !shouldStop.get() && isCurrentlyFollowing()) {
+                val tickMs = if (useVelocityControl) VELOCITY_TICK_MS else GOTO_TICK_MS
                 try {
-                    // Inspect completed GoTo without blocking the tracking loop.
-                    val runningGoTo = lastGoToFuture
-                    if (runningGoTo != null && runningGoTo.isDone) {
-                        lastGoToFuture = null
-                        if (runningGoTo.hasError() && !shouldStop.get()) {
-                            val errorMsg = runningGoTo.errorMessage ?: "Unknown error"
-                            Log.w(TAG, "GoTo completed with error: $errorMsg")
-                            if (isObstacleError(errorMsg)) {
-                                consecutiveObstacleFailures++
-                                if (consecutiveObstacleFailures >= MAX_CONSECUTIVE_OBSTACLE_FAILURES) {
-                                    context.sendAsyncUpdate(
-                                        "[FOLLOW BLOCKED] Path to person is obstructed. Pepper cannot continue following.",
-                                        true
-                                    )
-                                    break
+                    if (!useVelocityControl) {
+                        val runningGoTo = lastGoToFuture
+                        if (runningGoTo != null && runningGoTo.isDone) {
+                            lastGoToFuture = null
+                            if (runningGoTo.hasError() && !shouldStop.get()) {
+                                val errorMsg = runningGoTo.errorMessage ?: "Unknown error"
+                                Log.w(TAG, "GoTo completed with error: $errorMsg")
+                                if (isObstacleError(errorMsg)) {
+                                    consecutiveObstacleFailures++
+                                    if (consecutiveObstacleFailures >= MAX_CONSECUTIVE_OBSTACLE_FAILURES) {
+                                        context.sendAsyncUpdate(
+                                            "[FOLLOW BLOCKED] Path to person is obstructed. Pepper cannot continue following.",
+                                            true
+                                        )
+                                        break
+                                    }
                                 }
+                            } else if (!runningGoTo.isCancelled) {
+                                consecutiveObstacleFailures = 0
                             }
-                        } else if (!runningGoTo.isCancelled) {
-                            consecutiveObstacleFailures = 0
                         }
                     }
 
-                    val humans = context.perceptionService.getDetectedHumans()
-                    val targetHuman = if (humans.isNotEmpty()) {
-                        selectTargetHuman(humans, robotFrame, if (hasGazeAnchor) gazeFreeFrame.frame() else null)
-                    } else null
+                    val observation = observeTargetHuman(
+                        context.perceptionService,
+                        robotFrame,
+                        if (hasGazeAnchor) gazeFreeFrame.frame() else null
+                    )
 
-                    if (targetHuman == null) {
+                    if (observation == null) {
                         val now = System.currentTimeMillis()
                         if (lostSinceMs == 0L) {
                             lostSinceMs = now
-                            Log.w(TAG, String.format(Locale.US, "Human lost (lastYaw=%.0f°, delta=%.0f°)",
-                                Math.toDegrees(lastSeenYaw), Math.toDegrees(lastYawDelta)))
+                            Log.w(
+                                TAG,
+                                String.format(
+                                    Locale.US,
+                                    "Human lost (lastYaw=%.0f°, delta=%.0f°)",
+                                    Math.toDegrees(lastSeenYaw),
+                                    Math.toDegrees(lastYawDelta)
+                                )
+                            )
                         }
                         val lostDurationMs = now - lostSinceMs
                         if (lostDurationMs >= LOST_TIMEOUT_MS) {
@@ -423,163 +561,247 @@ class FollowHumanTool : Tool {
                             break
                         }
 
-                        // Actively spin head + base toward the direction where the person left the FOV.
                         val searchYaw = if (hasSeenYaw) computeSearchTurnYaw(lastSeenYaw, lastYawDelta) else 0.0
-                        val currentRunning = lastGoToFuture != null && !lastGoToFuture!!.isDone
-                        if (lostDurationMs >= SEARCH_START_DELAY_MS &&
-                            searchYaw != 0.0 &&
-                            searchSpinsAttempted < MAX_SEARCH_SPINS &&
-                            (!isSearching || !currentRunning)
-                        ) {
-                            if (currentRunning) {
-                                lastGoToFuture?.requestCancellation()
-                                lastGoToFuture = null
-                            }
-                            searchSpinsAttempted++
-                            isSearching = true
 
-                            // Sweep head ahead in the search direction
-                            val gazeX = 2.0 * cos(searchYaw)
-                            val gazeY = 2.0 * sin(searchYaw)
-                            gazeFreeFrame.update(
-                                robotFrame,
-                                TransformBuilder.create().fromTranslation(Vector3(gazeX, gazeY, 1.2)),
-                                0L
-                            )
-                            hasGazeAnchor = true
-                            if (!lookAtStarted) {
-                                lookAtStarted = startHeadTracking(context, qiContext, gazeFreeFrame.frame())
-                            }
-
-                            // Spin base quickly in place toward the exit side
-                            navFreeFrame.update(robotFrame, create2DTransform(0.0, 0.0, searchYaw), 0L)
-                            hasNavAnchor = true
-                            val spinGoTo = GoToBuilder.with(qiContext)
-                                .withFrame(navFreeFrame.frame())
-                                .withMaxSpeed(SEARCH_TURN_SPEED)
-                                .withFinalOrientationPolicy(OrientationPolicy.ALIGN_X)
-                                .build()
-                            val future = context.startRobotAction { spinGoTo.async().run() }
-                            lastGoToFuture = future
-                            synchronized(stateLock) {
-                                activeGoTo?.removeAllOnStartedListeners()
-                                activeGoTo = spinGoTo
-                                activeGoToFuture = future
-                            }
-                            Log.i(
-                                TAG,
-                                String.format(
-                                    Locale.US,
-                                    "Search spin %d/%d toward %.0f°",
-                                    searchSpinsAttempted, MAX_SEARCH_SPINS, Math.toDegrees(searchYaw)
+                        if (useVelocityControl) {
+                            if (lostDurationMs >= SEARCH_START_DELAY_MS &&
+                                lostDurationMs <= SEARCH_START_DELAY_MS + SEARCH_MAX_DURATION_MS &&
+                                searchYaw != 0.0
+                            ) {
+                                if (!isSearching) {
+                                    isSearching = true
+                                    Log.i(
+                                        TAG,
+                                        String.format(
+                                            Locale.US,
+                                            "Smooth search spin toward %.0f°",
+                                            Math.toDegrees(searchYaw)
+                                        )
+                                    )
+                                }
+                                // Sweep head ahead in the search direction
+                                val gazeX = 2.0 * cos(searchYaw)
+                                val gazeY = 2.0 * sin(searchYaw)
+                                gazeFreeFrame.update(
+                                    robotFrame,
+                                    TransformBuilder.create().fromTranslation(Vector3(gazeX, gazeY, DEFAULT_HEAD_HEIGHT_M)),
+                                    0L
                                 )
-                            )
+                                hasGazeAnchor = true
+                                lastLookAtStartMs = ensureHeadTracking(context, qiContext, gazeFreeFrame.frame(), lastLookAtStartMs)
+
+                                val desired = VelocityCommand(0.0, sign(searchYaw) * SEARCH_VELOCITY_RAD_S)
+                                val smoothed = smoothVelocity(lastVelocity, desired)
+                                if (headMotionClient.sendVelocity(smoothed.vx, 0.0, smoothed.vtheta, VELOCITY_TTL_MS)) {
+                                    lastVelocity = smoothed
+                                    consecutiveVelocityErrors = 0
+                                } else {
+                                    consecutiveVelocityErrors++
+                                }
+                            } else {
+                                if (lastVelocity.vx != 0.0 || lastVelocity.vtheta != 0.0) {
+                                    headMotionClient.stopMove()
+                                    lastVelocity = VelocityCommand(0.0, 0.0)
+                                }
+                            }
+                            if (consecutiveVelocityErrors >= MAX_CONSECUTIVE_VELOCITY_ERRORS) {
+                                Log.w(TAG, "Head velocity endpoint failed repeatedly - falling back to QiSDK GoTo")
+                                headMotionClient.stopMove()
+                                useVelocityControl = false
+                                synchronized(stateLock) { usingHeadVelocity = false }
+                            }
+                        } else {
+                            // QiSDK GoTo fallback search spin
+                            val currentRunning = lastGoToFuture != null && !lastGoToFuture!!.isDone
+                            if (lostDurationMs >= SEARCH_START_DELAY_MS &&
+                                searchYaw != 0.0 &&
+                                searchSpinsAttempted < MAX_SEARCH_SPINS &&
+                                (!isSearching || !currentRunning)
+                            ) {
+                                if (currentRunning) {
+                                    cancelAndWaitGoTo(lastGoToFuture)
+                                    lastGoToFuture = null
+                                }
+                                searchSpinsAttempted++
+                                isSearching = true
+
+                                val gazeX = 2.0 * cos(searchYaw)
+                                val gazeY = 2.0 * sin(searchYaw)
+                                gazeFreeFrame.update(
+                                    robotFrame,
+                                    TransformBuilder.create().fromTranslation(Vector3(gazeX, gazeY, DEFAULT_HEAD_HEIGHT_M)),
+                                    0L
+                                )
+                                hasGazeAnchor = true
+                                lastLookAtStartMs = ensureHeadTracking(context, qiContext, gazeFreeFrame.frame(), lastLookAtStartMs)
+
+                                navFreeFrame.update(robotFrame, create2DTransform(0.0, 0.0, searchYaw), 0L)
+                                hasNavAnchor = true
+                                val spinGoTo = GoToBuilder.with(qiContext)
+                                    .withFrame(navFreeFrame.frame())
+                                    .withMaxSpeed(SEARCH_TURN_SPEED)
+                                    .withFinalOrientationPolicy(OrientationPolicy.ALIGN_X)
+                                    .build()
+                                val future = context.startRobotAction { spinGoTo.async().run() }
+                                lastGoToFuture = future
+                                synchronized(stateLock) {
+                                    activeGoTo?.removeAllOnStartedListeners()
+                                    activeGoTo = spinGoTo
+                                    activeGoToFuture = future
+                                }
+                                Log.i(
+                                    TAG,
+                                    String.format(
+                                        Locale.US,
+                                        "Fallback search spin %d/%d toward %.0f°",
+                                        searchSpinsAttempted, MAX_SEARCH_SPINS, Math.toDegrees(searchYaw)
+                                    )
+                                )
+                            }
                         }
-                        Thread.sleep(LOOP_TICK_MS)
+
+                        Thread.sleep(tickMs)
                         continue
                     }
 
-                    // Person is visible again -> abort any ongoing search spin immediately.
+                    // Person is visible again -> end search state immediately.
+                    if (lostSinceMs != 0L) {
+                        Log.i(
+                            TAG,
+                            String.format(
+                                Locale.US,
+                                "Human reacquired via %s (x=%.2f, y=%.2f)",
+                                observation.source, observation.x, observation.y
+                            )
+                        )
+                    }
                     lostSinceMs = 0L
                     searchSpinsAttempted = 0
                     if (isSearching) {
                         isSearching = false
-                        if (lastGoToFuture != null && !lastGoToFuture!!.isDone) {
-                            lastGoToFuture?.requestCancellation()
+                        if (!useVelocityControl && lastGoToFuture != null && !lastGoToFuture!!.isDone) {
+                            cancelAndWaitGoTo(lastGoToFuture)
                             lastGoToFuture = null
                         }
                     }
 
-                    // 1. Update world-anchored gaze frame and ensure HEAD_ONLY LookAt is active
-                    val headFrame = targetHuman.headFrame
-                    gazeFreeFrame.update(headFrame, TransformBuilder.create().fromXTranslation(0.0), 0L)
+                    // 1. Update world-anchored gaze frame and keep HEAD_ONLY LookAt alive
+                    if (observation.headFrame != null) {
+                        gazeFreeFrame.update(
+                            observation.headFrame,
+                            TransformBuilder.create().fromXTranslation(0.0),
+                            0L
+                        )
+                    } else {
+                        gazeFreeFrame.update(
+                            robotFrame,
+                            TransformBuilder.create().fromTranslation(
+                                Vector3(observation.x, observation.y, DEFAULT_HEAD_HEIGHT_M)
+                            ),
+                            0L
+                        )
+                    }
                     hasGazeAnchor = true
-                    if (!lookAtStarted) {
-                        lookAtStarted = startHeadTracking(context, qiContext, gazeFreeFrame.frame())
-                    }
+                    lastLookAtStartMs = ensureHeadTracking(context, qiContext, gazeFreeFrame.frame(), lastLookAtStartMs)
 
-                    // 2. Compute robot-relative target along robot->human line
-                    val humanInRobot = try {
-                        headFrame.computeTransform(robotFrame).transform.translation
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed to compute human transform", e)
-                        Thread.sleep(LOOP_TICK_MS)
-                        continue
-                    }
-
-                    val currentYaw = atan2(humanInRobot.y, humanInRobot.x)
+                    // 2. Track heading + velocity
+                    val currentYaw = atan2(observation.y, observation.x)
                     if (hasSeenYaw) {
                         lastYawDelta = atan2(sin(currentYaw - lastSeenYaw), cos(currentYaw - lastSeenYaw))
                     }
                     lastSeenYaw = currentYaw
                     hasSeenYaw = true
 
-                    val target = computeFollowTarget(humanInRobot.x, humanInRobot.y, followDistance)
-                    val targetTransform = create2DTransform(target.x, target.y, target.yaw)
-
-                    var goToRunning = lastGoToFuture != null && !lastGoToFuture!!.isDone
-                    if (target.shouldMove) {
-                        val (distDelta, yawDelta) = if (hasNavAnchor) {
-                            measureTargetDelta(navFreeFrame.frame(), robotFrame, target)
-                        } else {
-                            Double.MAX_VALUE to Double.MAX_VALUE
-                        }
-
-                        // If the person moved sharply sideways or far off the active GoTo path,
-                        // cancel the stale GoTo so Pepper turns immediately instead of finishing the old path.
-                        val needsImmediateReplan = goToRunning && (
-                            distDelta >= REPLAN_DIST_THRESHOLD_M ||
-                                yawDelta >= REPLAN_YAW_THRESHOLD_RAD
-                            )
-                        if (needsImmediateReplan) {
-                            Log.d(
-                                TAG,
-                                String.format(
-                                    Locale.US,
-                                    "Replanning GoTo immediately (distDelta=%.2fm, yawDelta=%.0f°)",
-                                    distDelta, Math.toDegrees(yawDelta)
-                                )
-                            )
-                            lastGoToFuture?.requestCancellation()
-                            lastGoToFuture = null
-                            goToRunning = false
-                        }
-
-                        val shouldUpdateNavFrame = !hasNavAnchor || !goToRunning ||
-                            distDelta >= TARGET_UPDATE_THRESHOLD_M ||
-                            yawDelta >= TARGET_UPDATE_YAW_RAD
-
-                        if (shouldUpdateNavFrame) {
-                            navFreeFrame.update(robotFrame, targetTransform, 0L)
-                            hasNavAnchor = true
-                        }
-
-                        if (!goToRunning) {
-                            val goTo = GoToBuilder.with(qiContext)
-                                .withFrame(navFreeFrame.frame())
-                                .withMaxSpeed(followSpeed.toFloat())
-                                .withFinalOrientationPolicy(OrientationPolicy.ALIGN_X)
-                                .build()
-
-                            val future = context.startRobotAction { goTo.async().run() }
-                            lastGoToFuture = future
-                            synchronized(stateLock) {
-                                activeGoTo?.removeAllOnStartedListeners()
-                                activeGoTo = goTo
-                                activeGoToFuture = future
+                    if (useVelocityControl) {
+                        val desired = computeFollowVelocity(observation.x, observation.y, followDistance, followSpeed)
+                        val smoothed = smoothVelocity(lastVelocity, desired)
+                        if (smoothed.vx == 0.0 && smoothed.vtheta == 0.0) {
+                            if (lastVelocity.vx != 0.0 || lastVelocity.vtheta != 0.0) {
+                                headMotionClient.stopMove()
+                                lastVelocity = VelocityCommand(0.0, 0.0)
                             }
-                            Log.d(
-                                TAG,
-                                String.format(
-                                    Locale.US,
-                                    "Started GoTo -> (%.2f, %.2f, yaw=%.0f°) at %.2f m/s",
-                                    target.x, target.y, Math.toDegrees(target.yaw), followSpeed
+                        } else {
+                            if (headMotionClient.sendVelocity(smoothed.vx, 0.0, smoothed.vtheta, VELOCITY_TTL_MS)) {
+                                lastVelocity = smoothed
+                                consecutiveVelocityErrors = 0
+                            } else {
+                                consecutiveVelocityErrors++
+                                if (consecutiveVelocityErrors >= MAX_CONSECUTIVE_VELOCITY_ERRORS) {
+                                    Log.w(TAG, "Head velocity endpoint failed repeatedly - falling back to QiSDK GoTo")
+                                    headMotionClient.stopMove()
+                                    lastVelocity = VelocityCommand(0.0, 0.0)
+                                    useVelocityControl = false
+                                    synchronized(stateLock) { usingHeadVelocity = false }
+                                }
+                            }
+                        }
+                    } else {
+                        // QiSDK GoTo fallback
+                        val target = computeFollowTarget(observation.x, observation.y, followDistance)
+                        val targetTransform = create2DTransform(target.x, target.y, target.yaw)
+
+                        var goToRunning = lastGoToFuture != null && !lastGoToFuture!!.isDone
+                        if (target.shouldMove) {
+                            val (distDelta, yawDelta) = if (hasNavAnchor) {
+                                measureTargetDelta(navFreeFrame.frame(), robotFrame, target)
+                            } else {
+                                Double.MAX_VALUE to Double.MAX_VALUE
+                            }
+
+                            val needsImmediateReplan = goToRunning && (
+                                distDelta >= REPLAN_DIST_THRESHOLD_M ||
+                                    yawDelta >= REPLAN_YAW_THRESHOLD_RAD
                                 )
-                            )
+                            if (needsImmediateReplan) {
+                                Log.d(
+                                    TAG,
+                                    String.format(
+                                        Locale.US,
+                                        "Replanning fallback GoTo (distDelta=%.2fm, yawDelta=%.0f°)",
+                                        distDelta, Math.toDegrees(yawDelta)
+                                    )
+                                )
+                                cancelAndWaitGoTo(lastGoToFuture)
+                                lastGoToFuture = null
+                                goToRunning = false
+                            }
+
+                            val shouldUpdateNavFrame = !hasNavAnchor || !goToRunning ||
+                                distDelta >= TARGET_UPDATE_THRESHOLD_M ||
+                                yawDelta >= TARGET_UPDATE_YAW_RAD
+
+                            if (shouldUpdateNavFrame) {
+                                navFreeFrame.update(robotFrame, targetTransform, 0L)
+                                hasNavAnchor = true
+                            }
+
+                            if (!goToRunning) {
+                                val goTo = GoToBuilder.with(qiContext)
+                                    .withFrame(navFreeFrame.frame())
+                                    .withMaxSpeed(followSpeed.toFloat())
+                                    .withFinalOrientationPolicy(OrientationPolicy.ALIGN_X)
+                                    .build()
+
+                                val future = context.startRobotAction { goTo.async().run() }
+                                lastGoToFuture = future
+                                synchronized(stateLock) {
+                                    activeGoTo?.removeAllOnStartedListeners()
+                                    activeGoTo = goTo
+                                    activeGoToFuture = future
+                                }
+                                Log.d(
+                                    TAG,
+                                    String.format(
+                                        Locale.US,
+                                        "Started fallback GoTo -> (%.2f, %.2f, yaw=%.0f°) at %.2f m/s",
+                                        target.x, target.y, Math.toDegrees(target.yaw), followSpeed
+                                    )
+                                )
+                            }
                         }
                     }
 
-                    Thread.sleep(LOOP_TICK_MS)
+                    Thread.sleep(tickMs)
                 } catch (e: InterruptedException) {
                     Log.i(TAG, "Follow loop interrupted")
                     break
@@ -600,6 +822,72 @@ class FollowHumanTool : Tool {
         }
     }
 
+    /**
+     * Dual-source observation: prefers QiSDK HumanAwareness (3D headFrame, works even with back turned),
+     * seamlessly falling back to the head-server YuNet face tracker whenever QiSDK drops the track.
+     */
+    private fun observeTargetHuman(
+        perceptionService: PerceptionService,
+        robotFrame: Frame,
+        lastKnownFrame: Frame?
+    ): TrackedObservation? {
+        val qiHumans = perceptionService.getDetectedHumans()
+        if (qiHumans.isNotEmpty()) {
+            val selected = selectTargetHuman(qiHumans, robotFrame, lastKnownFrame)
+            if (selected != null) {
+                try {
+                    val t = selected.headFrame.computeTransform(robotFrame).transform.translation
+                    if (t.x.isFinite() && t.y.isFinite()) {
+                        return TrackedObservation(t.x, t.y, selected.headFrame, "QiSDK")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to compute QiSDK human transform: ${e.message}")
+                }
+            }
+        }
+
+        val headTracks = perceptionService.getFreshHeadTrackedHumans(HEAD_TRACK_MAX_AGE_MS)
+        if (headTracks.isNotEmpty()) {
+            val lastInRobot = if (lastKnownFrame != null) {
+                try {
+                    val t = lastKnownFrame.computeTransform(robotFrame).transform.translation
+                    t.x to t.y
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+
+            val distancesToLast = headTracks.map { track ->
+                if (lastInRobot == null) null else hypot(track.x - lastInRobot.first, track.y - lastInRobot.second)
+            }
+            val distancesToRobot = headTracks.map { it.distance }
+            val idx = selectCandidateIndex(distancesToLast, distancesToRobot)
+            if (idx != null) {
+                val chosen = headTracks[idx]
+                return TrackedObservation(chosen.x, chosen.y, null, "HeadTracker#${chosen.trackId}")
+            }
+        }
+
+        return null
+    }
+
+    private fun ensureHeadTracking(
+        context: ToolContext,
+        qiContext: QiContext,
+        targetFrame: Frame,
+        lastStartMs: Long
+    ): Long {
+        val currentFuture = activeLookAtFuture
+        if (currentFuture != null && !currentFuture.isDone) {
+            return lastStartMs
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastStartMs < LOOK_AT_RESTART_COOLDOWN_MS) {
+            return lastStartMs
+        }
+        return if (startHeadTracking(context, qiContext, targetFrame)) now else now
+    }
+
     private fun startHeadTracking(context: ToolContext, qiContext: QiContext, targetFrame: Frame): Boolean {
         return try {
             val lookAt = LookAtBuilder.with(qiContext)
@@ -616,6 +904,20 @@ class FollowHumanTool : Tool {
         } catch (e: Exception) {
             Log.w(TAG, "Could not start parallel LookAt (continuing without head tracking): ${e.message}")
             false
+        }
+    }
+
+    private fun cancelAndWaitGoTo(future: Future<Void>?) {
+        if (future == null || future.isDone) return
+        future.requestCancellation()
+        val deadline = System.currentTimeMillis() + GOTO_CANCEL_WAIT_MS
+        while (!future.isDone && System.currentTimeMillis() < deadline && !shouldStop.get()) {
+            try {
+                Thread.sleep(30L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
         }
     }
 

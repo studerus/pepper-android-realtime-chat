@@ -295,6 +295,14 @@ class ChatRealtimeHandler(
             Log.d(TAG, "Interrupt race condition (harmless): $msg")
             return
         }
+        if (code == "conversation_already_has_active_response" ||
+            msg.contains("already has an active response", ignoreCase = true)
+        ) {
+            // Harmless race when server VAD or a concurrent trigger starts a response in flight
+            // at the same instant the client sends response.create.
+            Log.w(TAG, "Active response collision (harmless race): $msg")
+            return
+        }
         if (code == "invalid_value" && msg.contains("already shorter than")) {
             // This happens when truncating audio that's shorter than the truncate position - harmless
             Log.d(TAG, "Truncate position beyond audio length (harmless): $msg")
@@ -383,8 +391,12 @@ class ChatRealtimeHandler(
     }
 
     override fun onUnknown(type: String, raw: JsonObject?) {
-        // Ignore known heartbeat messages
-        if (type == "ping" || type == "conversation.created") {
+        // Ignore known heartbeat/info and high-frequency incremental events
+        if (type == "ping" ||
+            type == "conversation.created" ||
+            type == "input_audio_buffer.cleared" ||
+            type == "conversation.item.input_audio_transcription.delta"
+        ) {
             Log.d(TAG, "Received heartbeat/info message: $type")
             return
         }

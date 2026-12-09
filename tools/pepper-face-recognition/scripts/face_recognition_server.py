@@ -1214,6 +1214,22 @@ def resume_awareness():
         return False
 
 
+def proxy_camera_daemon_json(path_and_query, timeout=0.6):
+    """Forward a lightweight JSON request to the local NAOqi camera daemon."""
+    try:
+        with closing(http.client.HTTPConnection(CAMERA_DAEMON_HOST, CAMERA_DAEMON_PORT, timeout=timeout)) as conn:
+            conn.request("GET", path_and_query)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", "replace")
+            try:
+                data = json.loads(raw) if raw else {}
+            except Exception:
+                data = {"error": raw or "Invalid daemon response"}
+            return resp.status, data
+    except Exception as e:
+        return 503, {"error": f"Camera daemon unreachable: {e}"}
+
+
 def capture_enrollment_sample(pose):
     def detect_for_enrollment(image):
         # Run YuNet at full VGA resolution during one-off enrollment for sharp 5-point landmarks.
@@ -1479,6 +1495,14 @@ class FaceHandler(BaseHTTPRequestHandler):
             safe_name = get_safe_filename(name)
             img_path = os.path.join(IMAGES_DIR, f"{safe_name}_{index}.jpg")
             self._send_image(img_path)
+
+        elif parsed.path == '/motion/status':
+            status_code, data = proxy_camera_daemon_json('/motion_status')
+            self._send_json(data, status_code)
+
+        elif parsed.path == '/motion/stop':
+            status_code, data = proxy_camera_daemon_json('/stop_move')
+            self._send_json(data, status_code)
             
         else:
             self.send_error(404)
@@ -1508,6 +1532,25 @@ class FaceHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(result)
         
+        elif parsed.path == '/motion/velocity':
+            try:
+                content_length = int(self.headers.get('Content-Length', 0))
+                payload = json.loads(self.rfile.read(content_length).decode('utf-8')) if content_length > 0 else {}
+                vx = float(payload.get('vx', params.get('vx', ['0'])[0]))
+                vy = float(payload.get('vy', params.get('vy', ['0'])[0]))
+                vtheta = float(payload.get('vtheta', params.get('vtheta', ['0'])[0]))
+                ttl_ms = int(float(payload.get('ttl_ms', params.get('ttl_ms', ['600'])[0])))
+            except Exception:
+                self._send_json({'error': 'Invalid velocity parameters'}, 400)
+                return
+            query = f"/move_velocity?vx={vx:.4f}&vy={vy:.4f}&vtheta={vtheta:.4f}&ttl_ms={ttl_ms}"
+            status_code, data = proxy_camera_daemon_json(query)
+            self._send_json(data, status_code)
+
+        elif parsed.path == '/motion/stop':
+            status_code, data = proxy_camera_daemon_json('/stop_move')
+            self._send_json(data, status_code)
+
         elif parsed.path == '/settings':
             # Update perception settings via HTTP
             try:

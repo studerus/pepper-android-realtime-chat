@@ -115,7 +115,7 @@ class ChatMessageSchedulingTest {
         f.speaking(stillGenerating = true)
         f.send(allowInterrupt = true); runCurrent()
         verify(f.network, never()).requestResponse()
-        advanceTimeBy(50); runCurrent()
+        advanceTimeBy(ChatSessionController.INTERRUPT_SETTLE_DELAY_MS); runCurrent()
         inOrder(f.interrupt, f.network) {
             verify(f.interrupt).interruptSpeech()
             verify(f.network).sendUserTextMessage("event")
@@ -139,7 +139,7 @@ class ChatMessageSchedulingTest {
         f.send("waiting event"); runCurrent()
         f.send("interrupting message", allowInterrupt = true); runCurrent()
         verify(f.network, never()).requestResponse()
-        advanceTimeBy(50); runCurrent()
+        advanceTimeBy(ChatSessionController.INTERRUPT_SETTLE_DELAY_MS); runCurrent()
         verify(f.network, times(1)).requestResponse()
         f.responseDone(); runCurrent()
         verify(f.network, times(2)).requestResponse()
@@ -251,5 +251,24 @@ class ChatMessageSchedulingTest {
         verify(f.network, never()).requestResponse()
         assertTrue(f.generating.value)
         f.assertPlaybackPreserved()
+    }
+
+    @Test fun `tool result defers response create when another response is still generating`() = runTest {
+        val f = Fixture(this)
+        whenever(f.network.sendToolResult(any(), any())).thenReturn(true)
+        f.generating.value = true
+        f.controller.sendToolResult("call_1", """{"ok":true}""", "get_directions", requestResponse = true)
+        runCurrent()
+        verify(f.network).sendToolResult("call_1", """{"ok":true}""")
+        verify(f.network, never()).requestResponse()
+        f.responseDone(); runCurrent()
+        verify(f.network, times(1)).requestResponse()
+    }
+
+    @Test fun `active response collision error is ignored as harmless race condition`() = runTest {
+        val f = Fixture(this)
+        f.events.handle("""{"type":"error","error":{"code":"conversation_already_has_active_response","message":"Conversation already has an active response in progress"}}""")
+        runCurrent()
+        verify(f.viewModel, never()).addMessage(any())
     }
 }

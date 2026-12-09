@@ -21,7 +21,10 @@ class StopFollowHumanTool : Tool {
         return JSONObject().apply {
             put("type", "function")
             put("name", getName())
-            put("description", "Stop Pepper from following a human. Use this when the user wants Pepper to stop following them.")
+            put(
+                "description",
+                "Stop Pepper from following a human. Only call this when the user clearly and explicitly asks to stop following — never on background noise, wheel sounds, or unclear audio."
+            )
             put("parameters", JSONObject().apply {
                 put("type", "object")
                 put("properties", JSONObject())

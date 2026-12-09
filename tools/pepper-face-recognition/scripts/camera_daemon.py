@@ -49,6 +49,7 @@ session = None
 video = None
 memory = None
 awareness = None  # ALBasicAwareness for pausing head movements
+motion = None     # ALMotion for smooth velocity following
 rgb_subscriber = None
 depth_subscriber = None
 running = True
@@ -56,6 +57,19 @@ lock = threading.Lock()
 awareness_paused = False
 awareness_lock = threading.RLock()
 awareness_timer = None
+motion_lock = threading.Lock()
+motion_active = False
+motion_deadline = 0.0
+motion_watchdog_thread = None
+
+# Hard safety limits for direct velocity control (m/s, rad/s, ms)
+MAX_VX_FORWARD = 0.55
+MAX_VX_BACKWARD = -0.15
+MAX_VY = 0.25
+MAX_VTHETA = 1.0
+MIN_TTL_MS = 100
+MAX_TTL_MS = 1500
+DEFAULT_TTL_MS = 600
 
 # Camera settings
 # RGB: Camera 0 (Top), ColorSpace 13 (BGR), FPS 15
@@ -196,9 +210,125 @@ class PollingThread(threading.Thread):
 
 polling_thread = None
 
+class MotionWatchdogThread(threading.Thread):
+    """Dead-man watchdog: stops base wheels if velocity commands stop arriving."""
+    def __init__(self):
+        threading.Thread.__init__(self)
+        self.daemon = True
+
+    def run(self):
+        global motion_active, motion_deadline
+        print("[Daemon] Motion watchdog thread started")
+        while running:
+            try:
+                should_stop = False
+                with motion_lock:
+                    if motion_active and time.time() > motion_deadline:
+                        motion_active = False
+                        motion_deadline = 0.0
+                        should_stop = True
+                if should_stop and motion is not None:
+                    try:
+                        motion.stopMove()
+                    except Exception as e:
+                        print("[Daemon] Watchdog stopMove error: {}".format(e))
+            except Exception as e:
+                print("[Daemon] Motion watchdog error: {}".format(e))
+            time.sleep(0.05)
+
+
+def _clamp(val, lo, hi):
+    if val < lo:
+        return lo
+    if val > hi:
+        return hi
+    return val
+
+
+def get_motion_status():
+    if motion is None:
+        return {
+            "available": False,
+            "awake": False,
+            "collision_protection": False,
+            "moving": False,
+        }
+    try:
+        awake = bool(motion.robotIsWakeUp())
+        prot = bool(motion.getExternalCollisionProtectionEnabled("Move"))
+        with motion_lock:
+            moving = bool(motion_active)
+        return {
+            "available": True,
+            "awake": awake,
+            "collision_protection": prot,
+            "moving": moving,
+        }
+    except Exception as e:
+        return {
+            "available": False,
+            "awake": False,
+            "collision_protection": False,
+            "moving": False,
+            "error": str(e),
+        }
+
+
+def _is_finite(val):
+    return not (math.isnan(val) or math.isinf(val))
+
+
+def set_motion_velocity(vx, vy, vtheta, ttl_ms=DEFAULT_TTL_MS):
+    global motion_active, motion_deadline
+    if motion is None:
+        return False, "ALMotion not available"
+    if not (_is_finite(vx) and _is_finite(vy) and _is_finite(vtheta)):
+        return False, "Non-finite velocity parameter"
+    try:
+        if not motion.robotIsWakeUp():
+            return False, "Robot is not awake"
+        if not motion.getExternalCollisionProtectionEnabled("Move"):
+            return False, "External collision protection is disabled"
+    except Exception as e:
+        return False, "Safety check failed: {}".format(e)
+
+    cvx = _clamp(float(vx), MAX_VX_BACKWARD, MAX_VX_FORWARD)
+    cvy = _clamp(float(vy), -MAX_VY, MAX_VY)
+    cvtheta = _clamp(float(vtheta), -MAX_VTHETA, MAX_VTHETA)
+    cttl = int(_clamp(int(ttl_ms), MIN_TTL_MS, MAX_TTL_MS))
+
+    try:
+        with motion_lock:
+            if abs(cvx) < 1e-3 and abs(cvy) < 1e-3 and abs(cvtheta) < 1e-3:
+                motion.stopMove()
+                motion_active = False
+                motion_deadline = 0.0
+                return True, {"status": "stopped", "vx": 0.0, "vy": 0.0, "vtheta": 0.0}
+            motion.move(cvx, cvy, cvtheta)
+            motion_active = True
+            motion_deadline = time.time() + (cttl / 1000.0)
+        return True, {"status": "moving", "vx": cvx, "vy": cvy, "vtheta": cvtheta, "ttl_ms": cttl}
+    except Exception as e:
+        return False, "ALMotion.move failed: {}".format(e)
+
+
+def stop_motion():
+    global motion_active, motion_deadline
+    with motion_lock:
+        motion_active = False
+        motion_deadline = 0.0
+    if motion is not None:
+        try:
+            motion.stopMove()
+        except Exception as e:
+            print("[Daemon] stopMove error: {}".format(e))
+            return False
+    return True
+
+
 def init_naoqi():
     """Initialize NAOqi connection and subscribe to cameras."""
-    global session, video, memory, awareness, rgb_subscriber, polling_thread
+    global session, video, memory, awareness, motion, rgb_subscriber, polling_thread, motion_watchdog_thread
     
     import qi
     session = qi.Session()
@@ -214,6 +344,14 @@ def init_naoqi():
     except Exception as e:
         print("[Daemon] ALBasicAwareness not available: {}".format(e))
         awareness = None
+
+    # Initialize ALMotion for smooth velocity following
+    try:
+        motion = session.service("ALMotion")
+        print("[Daemon] ALMotion available")
+    except Exception as e:
+        print("[Daemon] ALMotion not available: {}".format(e))
+        motion = None
     
     # Subscribe to RGB camera (persistent)
     rgb_subscriber = video.subscribeCamera(
@@ -228,6 +366,10 @@ def init_naoqi():
     # Start polling thread
     polling_thread = PollingThread()
     polling_thread.start()
+
+    # Start motion dead-man watchdog thread
+    motion_watchdog_thread = MotionWatchdogThread()
+    motion_watchdog_thread.start()
     
     return True
 
@@ -236,7 +378,8 @@ def init_naoqi():
 def cleanup_naoqi():
     """Unsubscribe from cameras and cleanup."""
     global video, rgb_subscriber
-    
+
+    stop_motion()
     if video:
         try:
             if rgb_subscriber:
@@ -587,6 +730,44 @@ class CameraHandler(BaseHTTPRequestHandler):
                 self.send_json({"status": "sensor_only" if awareness is None else "resumed"})
             else:
                 self.send_json({"error": "Failed to resume awareness"}, 500)
+
+        elif self.path == '/motion_status':
+            self.send_json(get_motion_status())
+
+        elif self.path.startswith('/move_velocity'):
+            vx = 0.0
+            vy = 0.0
+            vtheta = 0.0
+            ttl_ms = DEFAULT_TTL_MS
+            try:
+                if '?' in self.path:
+                    query = self.path.split('?', 1)[1]
+                    for param in query.split('&'):
+                        if '=' not in param:
+                            continue
+                        k, v = param.split('=', 1)
+                        if k == 'vx':
+                            vx = float(v)
+                        elif k == 'vy':
+                            vy = float(v)
+                        elif k == 'vtheta':
+                            vtheta = float(v)
+                        elif k == 'ttl_ms':
+                            ttl_ms = int(float(v))
+            except Exception:
+                self.send_json({"error": "Invalid velocity parameter"}, 400)
+                return
+            ok, res = set_motion_velocity(vx, vy, vtheta, ttl_ms)
+            if ok:
+                self.send_json(res)
+            else:
+                self.send_json({"error": res}, 400)
+
+        elif self.path == '/stop_move':
+            if stop_motion():
+                self.send_json({"status": "stopped"})
+            else:
+                self.send_json({"error": "Failed to stop motion"}, 500)
             
         elif self.path == '/shutdown':
             running = False
