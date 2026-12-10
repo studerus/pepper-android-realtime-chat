@@ -168,11 +168,41 @@ class RulePersistenceTest {
 
     @Test fun `optional fields use defaults only when absent`() {
         for (bad in listOf("false", 0, JSONObject.NULL)) reject(rules(rule().put("enabled", bad)), cause = "enabled")
+        for (bad in listOf("true", 1, JSONObject.NULL)) reject(rules(rule().put("cooldownPerPerson", bad)), cause = "cooldownPerPerson")
         for (bad in listOf(JSONObject(), "[]", JSONObject.NULL)) reject(rules(rule().put("conditions", bad)), cause = "conditions")
         val result = success(rules(rule().apply { remove("enabled"); remove("conditions"); remove("cooldownMs") }))
         assertTrue(result.rules.single().enabled)
         assertEquals(emptyList<RuleCondition>(), result.rules.single().conditions)
         assertEquals(5000L, result.rules.single().cooldownMs)
+        assertFalse(result.rules.single().cooldownPerPerson)
+    }
+
+    @Test fun `cooldownPerPerson round-trips through export and import and upgrades legacy greet rule`() {
+        val perPerson = rule("greet").put("cooldownPerPerson", true).put("cooldownMs", 300_000L)
+        val imported = success(rules(perPerson))
+        assertTrue(imported.rules.single().cooldownPerPerson)
+        assertEquals(imported.rules, RuleImport.parse(persistence.exportToJson()))
+
+        // Legacy stored "default-greet-recognized" without cooldownPerPerson upgrades to per-person 5 min
+        val legacyStock = rule("default-greet-recognized").put("cooldownMs", 30000L)
+        memory["rules_json"] = rules(legacyStock)
+        val upgraded = persistence.loadRules().single()
+        assertTrue(upgraded.cooldownPerPerson)
+        assertEquals(300_000L, upgraded.cooldownMs)
+
+        // Custom cooldown on legacy greet rule is preserved while enabling per-person tracking
+        val legacyCustomCooldown = rule("default-greet-recognized").put("cooldownMs", 120_000L)
+        memory["rules_json"] = rules(legacyCustomCooldown)
+        val upgradedCustom = persistence.loadRules().single()
+        assertTrue(upgradedCustom.cooldownPerPerson)
+        assertEquals(120_000L, upgradedCustom.cooldownMs)
+
+        // Explicit cooldownPerPerson=false is respected without overriding
+        val explicitGlobal = rule("default-greet-recognized").put("cooldownMs", 30000L).put("cooldownPerPerson", false)
+        memory["rules_json"] = rules(explicitGlobal)
+        val respected = persistence.loadRules().single()
+        assertFalse(respected.cooldownPerPerson)
+        assertEquals(30000L, respected.cooldownMs)
     }
 
     @Test fun `cooldown rejects negative fractional string and overflowing numbers`() {

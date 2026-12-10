@@ -29,18 +29,18 @@ class ConversationLanguageTest {
     @Test fun `no preference does not impose English and Swiss German is distinct`() {
         val none = ConversationLanguage.composePrompt("", "none")
         assertTrue(none.contains("Follow the language of the user's clearly understood speech"))
-        assertFalse(none.contains("Change language only"))
+        assertFalse(none.contains("Default to "))
         assertFalse(none.contains("English"))
         assertTrue(ConversationLanguage.composePrompt("", "gsw").contains("not Standard German"))
-        assertTrue(ConversationLanguage.composePrompt("", "de").contains("Speak German throughout the conversation"))
+        assertTrue(ConversationLanguage.composePrompt("", "de").contains("Default to German"))
     }
 
-    @Test fun `every selected language requires an explicit request to switch`() {
+    @Test fun `every selected language defaults to preferred language and switches only on clear speech or explicit request`() {
         for (language in ConversationLanguage.entries.filter { it != ConversationLanguage.NONE }) {
             val prompt = ConversationLanguage.composePrompt("", language.code)
-            assertTrue(prompt.contains("including clarification questions"))
-            assertTrue(prompt.contains("Change language only if the user explicitly asks you to"))
-            assertTrue(prompt.contains("then keep the requested language"))
+            assertTrue(prompt.contains("including greetings and clarification questions"))
+            assertTrue(prompt.contains("Switch to another language only if the user clearly and unambiguously speaks to you in that language or explicitly asks to switch"))
+            assertTrue(prompt.contains("Never switch language due to unclear or noisy speech"))
             assertFalse(prompt.contains("Follow the language of the user's clearly understood speech"))
         }
     }

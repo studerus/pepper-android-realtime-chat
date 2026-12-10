@@ -85,8 +85,8 @@ class GeminiLiveSessionTest {
         val prompt = setupPayload().getJSONObject("systemInstruction")
             .getJSONArray("parts").getJSONObject(0).getString("text")
         assertTrue(prompt.startsWith("Custom role\n\n"))
-        assertTrue(prompt.contains("Speak Swiss German"))
-        assertTrue(prompt.contains("Change language only if the user explicitly asks you to"))
+        assertTrue(prompt.contains("Default to Swiss German"))
+        assertTrue(prompt.contains("Switch to another language only if the user clearly and unambiguously speaks to you in that language"))
         assertEquals("Custom role", settings.systemPrompt)
     }
 
@@ -105,7 +105,7 @@ class GeminiLiveSessionTest {
             whenever(settings.apiProviderEnum).thenReturn(provider)
             val payload = method.invoke(session, "test") as JSONObject
             assertTrue(payload.getJSONObject("session").getString("instructions")
-                .contains("Speak French throughout the conversation"))
+                .contains("Default to French, including greetings and clarification questions"))
         }
     }
 
@@ -378,7 +378,7 @@ class GeminiLiveSessionTest {
         val update = messages.single().getJSONObject("contextUpdate")
         val instruction = update.getJSONObject("systemInstruction")
             .getJSONArray("parts").getJSONObject(0).getString("text")
-        assertTrue(instruction.contains("Speak Swiss German"))
+        assertTrue(instruction.contains("Default to Swiss German"))
         assertTrue(instruction.contains("The live camera is on."))
         val toolsStr = update.getJSONObject("tools").getJSONArray("tools").toString()
         assertFalse(toolsStr.contains("analyze_vision"))
@@ -391,7 +391,7 @@ class GeminiLiveSessionTest {
         val afterCameraOff = messages.single().getJSONObject("contextUpdate")
         val restoredInstruction = afterCameraOff.getJSONObject("systemInstruction")
             .getJSONArray("parts").getJSONObject(0).getString("text")
-        assertTrue(restoredInstruction.contains("Speak Swiss German"))
+        assertTrue(restoredInstruction.contains("Default to Swiss German"))
         assertFalse(restoredInstruction.contains("The live camera is on."))
         assertTrue(afterCameraOff.getJSONObject("tools").getJSONArray("tools").toString().contains("analyze_vision"))
 

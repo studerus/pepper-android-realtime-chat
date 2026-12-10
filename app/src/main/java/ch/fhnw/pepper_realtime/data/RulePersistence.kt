@@ -177,6 +177,7 @@ class RulePersistence @Inject constructor(
                 put("actionType", rule.actionType.name)
                 put("template", rule.template)
                 put("cooldownMs", rule.cooldownMs)
+                put("cooldownPerPerson", rule.cooldownPerPerson)
                 
                 // Conditions array
                 val conditionsArray = JSONArray()
@@ -223,15 +224,28 @@ class RulePersistence @Inject constructor(
                     }
                 }
                 
+                val id = ruleJson.getString("id")
+                val hasPerPerson = ruleJson.has("cooldownPerPerson")
+                val rawCooldownMs = ruleJson.optLong("cooldownMs", 5000L)
+                // Upgrade legacy stock "Greet recognized person" rule once to per-person 5 min cooldown.
+                val isLegacyStockGreet = !hasPerPerson && id == "default-greet-recognized"
+                val cooldownPerPerson = if (hasPerPerson) {
+                    ruleJson.optBoolean("cooldownPerPerson", false)
+                } else {
+                    isLegacyStockGreet
+                }
+                val cooldownMs = if (isLegacyStockGreet && rawCooldownMs == 30000L) 300_000L else rawCooldownMs
+
                 val rule = EventRule(
-                    id = ruleJson.getString("id"),
+                    id = id,
                     name = ruleJson.getString("name"),
                     enabled = ruleJson.optBoolean("enabled", true),
                     eventType = PersonEventType.valueOf(ruleJson.getString("eventType")),
                     conditions = conditions,
                     actionType = RuleActionType.valueOf(ruleJson.getString("actionType")),
                     template = ruleJson.getString("template"),
-                    cooldownMs = ruleJson.optLong("cooldownMs", 5000L)
+                    cooldownMs = cooldownMs,
+                    cooldownPerPerson = cooldownPerPerson
                 )
                 
                 rules.add(rule)

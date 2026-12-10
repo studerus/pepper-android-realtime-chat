@@ -32,7 +32,7 @@ internal object RuleImport {
         return (0 until array.length()).map { index ->
             val path = "Rule ${index + 1}"
             val rule = array.opt(index) as? JSONObject ?: invalid(path, "expected an object")
-            checkFields(rule, setOf("id", "name", "enabled", "eventType", "conditions", "actionType", "template", "cooldownMs"), path)
+            checkFields(rule, setOf("id", "name", "enabled", "eventType", "conditions", "actionType", "template", "cooldownMs", "cooldownPerPerson"), path)
             val id = string(rule, "id", path)
             require(ids.add(id)) { "$path: duplicate ID '$id'." }
             val conditions = if (!rule.has("conditions")) JSONArray() else
@@ -45,6 +45,9 @@ internal object RuleImport {
                 catch (_: Exception) { invalid("$path.cooldownMs", "expected a nonnegative integer within the supported range") }
             }
             if (idle && cooldown < 1000L) invalid("$path.cooldownMs", "idle wait must be at least one second")
+            val cooldownPerPerson = if (!rule.has("cooldownPerPerson")) false else {
+                rule.opt("cooldownPerPerson") as? Boolean ?: invalid("$path.cooldownPerPerson", "expected true or false")
+            }
             EventRule(
                 id = id,
                 name = string(rule, "name", path),
@@ -54,6 +57,7 @@ internal object RuleImport {
                 actionType = enumValue<RuleActionType>(string(rule, "actionType", path), "$path.actionType"),
                 template = string(rule, "template", path),
                 cooldownMs = cooldown,
+                cooldownPerPerson = !idle && cooldownPerPerson,
                 conditions = (0 until conditions.length()).map { parseCondition(conditions.opt(it), "$path, condition ${it + 1}") }
             )
         }

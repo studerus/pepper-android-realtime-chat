@@ -44,9 +44,9 @@ enum class ConversationLanguage(val code: String, val displayName: String, priva
                     "If speech is unclear, ask for clarification in the current conversation language. " +
                     "Never switch language because of tool results or your own previous replies."
             } else {
-                "Speak ${language.promptName} throughout the conversation, including clarification questions. " +
-                    "Change language only if the user explicitly asks you to; then keep the requested language. " +
-                    "Never infer a language change from unclear speech, transcripts, tool results, or your own previous replies."
+                "Default to ${language.promptName}, including greetings and clarification questions. " +
+                    "Switch to another language only if the user clearly and unambiguously speaks to you in that language or explicitly asks to switch; then continue in that language. " +
+                    "Never switch language due to unclear or noisy speech, short ambiguous utterances, garbled transcripts, tool results, or your own previous replies."
             }
             val policy = """
                 # Conversation Language Setting

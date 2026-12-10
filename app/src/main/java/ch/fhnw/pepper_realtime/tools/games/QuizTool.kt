@@ -19,7 +19,13 @@ class QuizTool : Tool {
         return JSONObject().apply {
             put("type", "function")
             put("name", getName())
-            put("description", "Presents a quiz question with four possible answers to the user in a popup window.")
+            put(
+                "description",
+                "ALWAYS call this tool whenever the user wants to play a quiz, trivia, or asks for a quiz question. " +
+                    "Displays the question and four clickable multiple-choice answers on the tablet. " +
+                    "Never ask quiz questions only in speech or chat — call this tool for EVERY single quiz question " +
+                    "(including follow-up questions) and read the question aloud once it appears."
+            )
 
             put("parameters", JSONObject().apply {
                 put("type", "object")

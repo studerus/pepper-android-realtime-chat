@@ -102,7 +102,8 @@ data class EventRule(
     val conditions: List<RuleCondition> = emptyList(),
     val actionType: RuleActionType,
     val template: String,
-    val cooldownMs: Long = 5000L
+    val cooldownMs: Long = 5000L,
+    val cooldownPerPerson: Boolean = false
 ) {
     companion object {
         val idleReminder = EventRule(
@@ -130,7 +131,8 @@ data class EventRule(
                 ),
                 actionType = RuleActionType.APPEND_AND_RESPOND,
                 template = "A person you know named {personName} has appeared at {distance} distance and is looking at you.",
-                cooldownMs = 30000L
+                cooldownMs = 300_000L,
+                cooldownPerPerson = true
             ),
             EventRule(
                 id = "default-welcome-new",

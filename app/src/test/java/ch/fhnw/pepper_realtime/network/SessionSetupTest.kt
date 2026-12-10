@@ -124,7 +124,7 @@ class SessionSetupTest {
         assertEquals(2, f.messages.size)
         val instruction = f.messages.last().getJSONObject("contextUpdate")
             .getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
-        assertTrue(instruction.contains("Speak French throughout the conversation"))
+        assertTrue(instruction.contains("Default to French, including greetings and clarification questions"))
         assertTrue(instruction.contains("The live camera is on."))
     }
 

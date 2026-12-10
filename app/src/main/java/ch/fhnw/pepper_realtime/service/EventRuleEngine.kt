@@ -69,8 +69,12 @@ class EventRuleEngine @Inject constructor() {
     /**
      * Update a single rule (for enable/disable toggle).
      */
-    fun updateRule(updatedRule: EventRule) {
+    @Synchronized fun updateRule(updatedRule: EventRule) {
+        val previous = rules.firstOrNull { it.id == updatedRule.id }
         rules = rules.map { if (it.id == updatedRule.id) updatedRule else it }
+        if (previous != null && previous.cooldownPerPerson != updatedRule.cooldownPerPerson) {
+            clearRuleCooldowns(updatedRule.id)
+        }
     }
 
     /**
@@ -85,7 +89,27 @@ class EventRuleEngine @Inject constructor() {
      */
     @Synchronized fun removeRule(ruleId: String) {
         rules = rules.filter { it.id != ruleId }
-        lastTriggerTimes.remove(ruleId)
+        clearRuleCooldowns(ruleId)
+    }
+
+    private fun clearRuleCooldowns(ruleId: String) {
+        val prefix = "$ruleId:"
+        val iter = lastTriggerTimes.keys.iterator()
+        while (iter.hasNext()) {
+            val key = iter.next()
+            if (key == ruleId || key.startsWith(prefix)) {
+                iter.remove()
+            }
+        }
+    }
+
+    private fun cooldownKey(rule: EventRule, humanInfo: PerceptionData.HumanInfo?): String {
+        if (!rule.cooldownPerPerson) return rule.id
+        val name = humanInfo?.recognizedName?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals("Unknown", ignoreCase = true) }
+        if (name != null) return "${rule.id}:person:${name.lowercase(Locale.ROOT)}"
+        val trackId = humanInfo?.trackId
+        return if (trackId != null) "${rule.id}:track:$trackId" else rule.id
     }
 
     /**
@@ -130,10 +154,11 @@ class EventRuleEngine @Inject constructor() {
                     !crossesGazeThreshold(rule, event.previousGazeDurationMs, humanInfo.gazeDurationMs))) continue
             if (quietMs != null && quietMs < rule.cooldownMs.coerceAtLeast(1000L)) continue
 
-            // Check cooldown
-            val lastTrigger = lastTriggerTimes[rule.id] ?: 0L
+            // Check cooldown (globally per rule or per recognized person)
+            val key = cooldownKey(rule, humanInfo)
+            val lastTrigger = lastTriggerTimes[key] ?: 0L
             if (quietMs == null && now - lastTrigger < rule.cooldownMs) {
-                Log.d(TAG, "Rule '${rule.name}' on cooldown (${now - lastTrigger}ms < ${rule.cooldownMs}ms)")
+                Log.d(TAG, "Rule '${rule.name}' on cooldown for '$key' (${now - lastTrigger}ms < ${rule.cooldownMs}ms)")
                 continue
             }
 
@@ -147,7 +172,7 @@ class EventRuleEngine @Inject constructor() {
             val resolvedTemplate = if (humanInfo == null) replaceCommonPlaceholders(rule.template)
                 .replace("{idleSeconds}", (requireNotNull(quietMs) / 1000L).toString())
                 else replacePlaceholders(rule.template, humanInfo, peopleCount)
-            lastTriggerTimes[rule.id] = now
+            lastTriggerTimes[key] = now
 
             Log.i(TAG, "Rule '${rule.name}' matched! Template: $resolvedTemplate")
 

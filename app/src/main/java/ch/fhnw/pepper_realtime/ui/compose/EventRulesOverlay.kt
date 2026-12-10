@@ -601,6 +601,19 @@ private fun RuleCard(
                         fontSize = 10.sp,
                         color = RulesColors.TextLight
                     )
+                    // Cooldown summary
+                    val cooldownLabel = buildString {
+                        append(formatCooldownSeconds(rule.cooldownMs))
+                        append("s")
+                        if (rule.cooldownPerPerson && rule.eventType != PersonEventType.CONVERSATION_IDLE) {
+                            append(" / person")
+                        }
+                    }
+                    Text(
+                        text = "• $cooldownLabel",
+                        fontSize = 10.sp,
+                        color = RulesColors.TextLight
+                    )
                 }
             }
             
@@ -627,6 +640,9 @@ private fun RuleCard(
 
 private val secondsInput = Regex("""[0-9]{1,17}([.,][0-9]{1,3})?""")
 
+private fun formatCooldownSeconds(cooldownMs: Long): String =
+    java.math.BigDecimal.valueOf(cooldownMs, 3).stripTrailingZeros().toPlainString()
+
 internal fun ruleCooldownMillis(text: String, idleRule: Boolean): Long? {
     if (!secondsInput.matches(text)) return null
     val millis = text.replace(',', '.').toBigDecimal().movePointRight(3).toPlainString().toLongOrNull()
@@ -648,7 +664,10 @@ private fun RuleEditorDialog(
     var template by remember(rule) { mutableStateOf(rule?.template ?: "") }
     var conditions by remember(rule) { mutableStateOf(rule?.conditions ?: emptyList()) }
     var seconds by remember(rule) {
-        mutableStateOf(java.math.BigDecimal.valueOf(rule?.cooldownMs ?: 5000L, 3).stripTrailingZeros().toPlainString())
+        mutableStateOf(formatCooldownSeconds(rule?.cooldownMs ?: 5000L))
+    }
+    var cooldownPerPerson by remember(rule) {
+        mutableStateOf(rule?.cooldownPerPerson ?: (eventType == PersonEventType.PERSON_RECOGNIZED))
     }
     val cooldownMs = ruleCooldownMillis(seconds, eventType == PersonEventType.CONVERSATION_IDLE)
     
@@ -729,6 +748,9 @@ private fun RuleEditorDialog(
                                             seconds = (EventRule.idleReminder.cooldownMs / 1000).toString()
                                             conditions = conditions.filter { it.field.equals("robotState", true) }
                                             actionType = RuleActionType.APPEND_AND_RESPOND
+                                            cooldownPerPerson = false
+                                        } else if (!isEditing && type == PersonEventType.PERSON_RECOGNIZED && eventType != type) {
+                                            cooldownPerPerson = true
                                         }
                                         eventType = type
                                         eventTypeExpanded = false
@@ -775,6 +797,36 @@ private fun RuleEditorDialog(
                     }
                 }
                 
+                // Per-person cooldown toggle (not applicable for conversation idle)
+                if (eventType != PersonEventType.CONVERSATION_IDLE) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { cooldownPerPerson = !cooldownPerPerson }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = cooldownPerPerson,
+                            onCheckedChange = { cooldownPerPerson = it }
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cooldown per person",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = RulesColors.TextDark
+                            )
+                            Text(
+                                text = "Track cooldown separately per recognized person instead of globally",
+                                fontSize = 10.sp,
+                                color = RulesColors.TextLight
+                            )
+                        }
+                    }
+                }
+
                 // Row 3: Conditions as horizontal chips
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -847,7 +899,8 @@ private fun RuleEditorDialog(
                         conditions = conditions,
                         actionType = actionType,
                         template = template,
-                        cooldownMs = cooldownMs ?: return@Button
+                        cooldownMs = cooldownMs ?: return@Button,
+                        cooldownPerPerson = eventType != PersonEventType.CONVERSATION_IDLE && cooldownPerPerson
                     )
                     onSave(newRule)
                 },
