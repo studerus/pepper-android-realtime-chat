@@ -57,11 +57,12 @@
 
     </LinearLayout>
 
-    <!-- Video Player - Changed from weight to explicit sizing behavior -->
+    <!-- Video Player - Fill remaining space below header cleanly -->
     <WebView
         android:id="@+id/youtube_webview"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:background="@android:color/black" />
 
 </LinearLayout>

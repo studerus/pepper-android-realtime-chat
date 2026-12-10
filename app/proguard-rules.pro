@@ -22,6 +22,11 @@
 -keep class ch.fhnw.pepper_realtime.ui.ChatMessage { *; }
 -keep class ch.fhnw.pepper_realtime.ui.ChatMessage$** { *; }
 
+# Keep WebView @JavascriptInterface callbacks (used by YouTubePlayerDialog)
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # ==============================================================================
 # Pepper QiSDK & libqi (JNI native callbacks and proxy reflection)
 # ==============================================================================

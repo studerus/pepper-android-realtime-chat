@@ -34,7 +34,13 @@ class ChatTurnListener @Inject constructor(
             // Check user's mute intent (persists across state changes)
             val userWantsMicOn = viewModel.userWantsMicOn.value
             
-            if (!userWantsMicOn) {
+            // Check tool mute first (e.g. YouTube video / melody playback) so finishing
+            // the robot's confirmation speech never unmutes the mic while media is playing.
+            if (audioInputController.isToolMuted) {
+                audioInputController.stopContinuousRecognition()
+                viewModel.setStatusText(getString(R.string.status_muted_tap_to_unmute))
+                Log.i(TAG, "Entering LISTENING while tool mute is active - staying muted")
+            } else if (!userWantsMicOn) {
                 // User pre-muted - ensure mic stays off and sync state
                 if (!audioInputController.isMuted) {
                     audioInputController.mute()

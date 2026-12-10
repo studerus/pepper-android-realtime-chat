@@ -52,35 +52,36 @@ def best_sample(pose, read, detect, encode, timeout=8):
                 last_diag = f"box=({x},{y},{w},{h}) img={width}x{height}"
                 raise EnrollmentError("center")
             ratio, _ = calculate_head_direction(face)
-            if ((pose == "front" and abs(ratio) > .25) or
-                    (pose == "left" and not (.12 <= ratio <= .78)) or
-                    (pose == "right" and not (-.78 <= ratio <= -.12))):
+            if ((pose == "front" and abs(ratio) > .30) or
+                    (pose == "left" and not (.10 <= ratio <= 1.0)) or
+                    (pose == "right" and not (-1.0 <= ratio <= -.10))):
                 last_diag = f"ratio={ratio:.2f}"
                 raise EnrollmentError("pose")
-            center = np.array([x+w/2, y+h/2])
-            angles = np.array([head["head_yaw"], head["head_pitch"]])
-            current = center, angles, w
-            old, previous = previous, current
-            if (old is None or np.linalg.norm(center-old[0]) > .12*w or
-                    np.max(np.abs(angles-old[1])) > 2.0 or abs(w-old[2]) > .15*w):
-                if old is not None:
-                    dc = float(np.linalg.norm(center-old[0]))
-                    da = float(np.max(np.abs(angles-old[1])))
-                    last_diag = f"ratio={ratio:.2f} d_center={dc:.1f}px/{.12*w:.1f} d_ang={da:.2f} dw={abs(w-old[2])}"
-                else:
-                    last_diag = f"ratio={ratio:.2f} waiting_next_frame"
-                stable, best, reason = 0, None, "hold_still"
-                continue
             crop = image[y:y+h, x:x+w]
             gray = cv2.cvtColor(cv2.resize(crop, (96, 96)), cv2.COLOR_BGR2GRAY)
             score = cv2.Laplacian(gray, cv2.CV_64F).var()
             if score < 20:
                 last_diag = f"ratio={ratio:.2f} blur={score:.1f}<20"
                 raise EnrollmentError("blur")
+            center = np.array([x+w/2, y+h/2])
+            angles = np.array([head["head_yaw"], head["head_pitch"]])
+            current = center, angles, w
+            old, previous = previous, current
+            if (old is None or np.linalg.norm(center-old[0]) > .35*w or
+                    np.max(np.abs(angles-old[1])) > 5.0 or abs(w-old[2]) > .25*w):
+                if old is not None:
+                    dc = float(np.linalg.norm(center-old[0]))
+                    da = float(np.max(np.abs(angles-old[1])))
+                    last_diag = f"ratio={ratio:.2f} d_center={dc:.1f}px/{.35*w:.1f} d_ang={da:.2f} dw={abs(w-old[2])}"
+                else:
+                    last_diag = f"ratio={ratio:.2f} waiting_next_frame"
+                # Keep this sharp valid frame as the first of the 2-frame burst.
+                stable, best, reason = 0, (score, image, face.copy()), "hold_still"
+                continue
             if best is None or score > best[0]:
                 best = score, image, face.copy()
             stable += 1
-            if stable >= 2:
+            if stable >= 1:
                 _, selected, target = best
                 print(f"[Enrollment] pose={pose} accepted: ratio={ratio:.2f} blur={best[0]:.1f} size={w}x{h}")
                 x, y, w, h = map(int, target[:4])

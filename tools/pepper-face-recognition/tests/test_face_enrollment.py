@@ -19,14 +19,14 @@ class QualityTest(unittest.TestCase):
         face = np.array([35, 20, 105, 110, 60, 45, 100, 45, 80+yaw, 75, 0, 0, 0, 0, .99])
         def read():
             i = next(seq)
-            return {"rgb_image": noise, "head": {"head_yaw": i*4 if moving else 0, "head_pitch": 0,
+            return {"rgb_image": noise, "head": {"head_yaw": i*7 if moving else 0, "head_pitch": 0,
                     "image_timestamp": 1 if duplicate else i}}
         with patch("face_enrollment.time") as clock:
             clock.monotonic.side_effect = itertools.count()
             return best_sample(pose, read, lambda _: [{"raw_face": face}]*count, lambda *_: "feature", timeout=12)
 
     def test_accepts_three_distinct_poses(self):
-        for pose, yaw in [("front", 0), ("left", 6), ("left", 14), ("right", -6), ("right", -14)]:
+        for pose, yaw in [("front", 0), ("left", 6), ("left", 14), ("left", 20), ("right", -6), ("right", -20)]:
             feature, preview = self.capture(pose, yaw=yaw)
             self.assertEqual(feature, "feature")
             self.assertEqual(max(preview.shape[:2]), 128)
@@ -34,7 +34,8 @@ class QualityTest(unittest.TestCase):
     def test_rejects_bad_bursts(self):
         for options, error in [({"blur": True}, "blur"), ({"moving": True}, "hold_still"),
                                ({"count": 2}, "multiple_faces"), ({"count": 0}, "no_face"),
-                               ({"pose": "left", "yaw": -6}, "pose"), ({"pose": "left", "yaw": 18}, "pose"),
+                               ({"pose": "left", "yaw": -6}, "pose"), ({"pose": "left", "yaw": 0}, "pose"),
+                               ({"pose": "front", "yaw": 12}, "pose"),
                                ({"duplicate": True}, "camera")]:
             with self.subTest(options=options), self.assertRaisesRegex(EnrollmentError, error):
                 self.capture(**options)

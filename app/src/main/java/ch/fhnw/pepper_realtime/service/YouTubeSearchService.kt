@@ -50,10 +50,18 @@ class YouTubeSearchService(
 
         Log.i(TAG, "Searching YouTube for: $query")
 
-        // Build API URL
+        // Prefer embeddable videos so the fast IFrame player works without fallback;
+        // if no embeddable match exists, retry without the filter.
+        executeSearch(query, maxResults, embeddableOnly = true)
+            ?: executeSearch(query, maxResults, embeddableOnly = false)
+    }
+
+    private fun executeSearch(query: String, maxResults: Int, embeddableOnly: Boolean): YouTubeVideo? {
+        val embedFilter = if (embeddableOnly) "&videoEmbeddable=true" else ""
         val url = "$YOUTUBE_API_BASE_URL" +
                 "?part=snippet" +
                 "&type=video" +
+                embedFilter +
                 "&maxResults=$maxResults" +
                 "&q=${URLEncoder.encode(query, "UTF-8")}" +
                 "&key=$apiKey"
@@ -72,26 +80,26 @@ class YouTubeSearchService(
                 }
 
                 val responseBody = response.body?.string()
-                Log.d(TAG, "YouTube API response received")
+                Log.d(TAG, "YouTube API response received (embeddableOnly=$embeddableOnly)")
 
                 if (responseBody == null) {
                     Log.e(TAG, "Empty response body from YouTube API")
-                    return@withContext null
+                    return null
                 }
 
                 val jsonResponse = JSONObject(responseBody)
                 val items = jsonResponse.getJSONArray("items")
 
                 if (items.length() == 0) {
-                    Log.w(TAG, "No videos found for query: $query")
-                    return@withContext null
+                    Log.w(TAG, "No videos found for query: $query (embeddableOnly=$embeddableOnly)")
+                    return null
                 }
 
                 // Extract first video
                 val firstItem = items.optJSONObject(0)
                 if (firstItem == null) {
                     Log.w(TAG, "Empty first item in YouTube response")
-                    return@withContext null
+                    return null
                 }
 
                 val idObj = firstItem.optJSONObject("id")
@@ -109,7 +117,7 @@ class YouTubeSearchService(
                 val video = YouTubeVideo(videoId, title, channelTitle, thumbnailUrl)
                 Log.i(TAG, "Found video: $video")
 
-                video
+                return video
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error searching YouTube", e)

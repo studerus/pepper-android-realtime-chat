@@ -470,15 +470,15 @@ class ChatActivity : AppCompatActivity(), ToolHost {
     }
 
     override fun muteMicrophone() {
-        mute()
+        chatDeps.audioInputController.muteForTool()
     }
 
     override fun unmuteMicrophone() {
-        unmute()
+        chatDeps.audioInputController.unmuteForTool()
     }
 
     override fun resetMicrophoneMute() {
-        chatDeps.audioInputController.resetMuteState()
+        chatDeps.audioInputController.resetToolMute()
     }
 
     override fun handleServiceStateChange(mode: String) {

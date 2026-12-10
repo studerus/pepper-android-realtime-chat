@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 @ActivityScoped
@@ -36,10 +37,13 @@ class AudioInputController @Inject constructor(
     private var sttManager: SpeechRecognizerManager? = null
     private var realtimeAudioInput: RealtimeAudioInputManager? = null
     private val inputRequest = AtomicLong()
+    private val toolMuteCount = AtomicInteger(0)
     private val captureActive = MutableStateFlow(false)
     val captureState = captureActive.asStateFlow()
     var isMuted: Boolean = false
         private set
+    val isToolMuted: Boolean
+        get() = toolMuteCount.get() > 0
     @Volatile var isSttRunning: Boolean = false
         private set
     val isCapturing: Boolean
@@ -69,12 +73,54 @@ class AudioInputController @Inject constructor(
     }
 
     fun resetMuteState() {
+        toolMuteCount.set(0)
         isMuted = false
         viewModel.setMuted(false)
         Log.i(TAG, "Mute state reset (audio capture not started automatically)")
     }
 
+    fun muteForTool() {
+        val count = toolMuteCount.incrementAndGet()
+        Log.i(TAG, "Microphone muted for active tool (count=$count)")
+        mute()
+    }
+
+    fun unmuteForTool() {
+        val remaining = decrementToolMuteCount()
+        if (remaining > 0) {
+            Log.i(TAG, "Tool released mic mute, but $remaining tool mute(s) still active")
+            return
+        }
+        if (viewModel.userWantsMicOn.value) {
+            unmute()
+        } else {
+            Log.i(TAG, "Tool released mic mute, staying muted per user intent")
+        }
+    }
+
+    // Avoid AtomicInteger.updateAndGet (API 24+ IntUnaryOperator) for Pepper Android 6.0 (API 23).
+    private fun decrementToolMuteCount(): Int {
+        while (true) {
+            val current = toolMuteCount.get()
+            val next = if (current > 0) current - 1 else 0
+            if (toolMuteCount.compareAndSet(current, next)) return next
+        }
+    }
+
+    fun resetToolMute() {
+        toolMuteCount.set(0)
+        if (viewModel.userWantsMicOn.value) {
+            resetMuteState()
+        } else {
+            Log.i(TAG, "Tool mute reset, staying muted per user intent")
+        }
+    }
+
     fun unmute() {
+        if (isToolMuted) {
+            Log.i(TAG, "Ignoring unmute while tool mute is active")
+            return
+        }
         isMuted = false
         viewModel.setMuted(false)
         viewModel.setStatusText(getString(R.string.status_listening))
@@ -89,6 +135,10 @@ class AudioInputController @Inject constructor(
     }
 
     fun startContinuousRecognition() {
+        if (isMuted || isToolMuted) {
+            Log.d(TAG, "Skipping startContinuousRecognition while muted (isMuted=$isMuted, isToolMuted=$isToolMuted)")
+            return
+        }
         val request = inputRequest.incrementAndGet()
         if (settingsRepository.isUsingRealtimeAudioInput) {
             // MUTUAL EXCLUSION: Stop Azure STT if it's running before starting Realtime API
