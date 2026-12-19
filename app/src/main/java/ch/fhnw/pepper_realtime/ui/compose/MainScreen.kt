@@ -362,7 +362,7 @@ private fun BottomControlsSlot(
             VideoButton(
                 isStreaming = isVideoStreamActive,
                 proactiveVideo = settingsState.googleProactiveVideo &&
-                    RealtimeApiProvider.isGemini4LiveModel(settingsState.model),
+                    RealtimeApiProvider.usesGeminiBetaLiveApi(settingsState.model),
                 isPaused = isRobotSpeakingOrThinking,
                 onClick = onVideoToggle
             )

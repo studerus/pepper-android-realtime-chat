@@ -213,10 +213,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setEnabledTools(tools: Set<String>) {
-        if (tools != settingsRepository.enabledTools) {
+        val previous = settingsRepository.enabledTools
+        if (tools != previous) {
             settingsRepository.enabledTools = tools
             _settingsState.update { it.copy(enabledTools = tools) }
-            onPromptOrToolsChanged()
+            // Live 1 with background reasoning ignores new functions if setup declared none.
+            if (previous.isEmpty() && settingsRepository.apiProviderEnum == RealtimeApiProvider.GOOGLE_GEMINI &&
+                RealtimeApiProvider.isGeminiLive1Model(settingsRepository.model) &&
+                settingsRepository.googleThinkingLevel.uppercase() in setOf("LOW", "MEDIUM", "HIGH")) {
+                triggerGoogleSettingChange()
+            } else {
+                onPromptOrToolsChanged()
+            }
         }
     }
 

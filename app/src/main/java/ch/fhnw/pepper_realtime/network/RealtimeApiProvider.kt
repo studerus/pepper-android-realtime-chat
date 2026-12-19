@@ -10,6 +10,7 @@ const val XAI_FAST_MODEL = "grok-voice-fast-1.0"
 const val XAI_LEGACY_MODEL_LABEL = "Grok Voice Agent"
 const val GEMINI_38_LIVE_MODEL = "models/gemini-3.8-live"
 const val GEMINI_4_LIVE_MODEL = "models/gemini-4-live"
+const val GEMINI_LIVE_1_MODEL = "models/gemini-live-1"
 
 /**
  * Enumeration of available Realtime API providers
@@ -58,7 +59,7 @@ enum class RealtimeApiProvider(
             OPENAI_DIRECT -> "wss://api.openai.com/v1/realtime?model=$actualModel"
             XAI -> "wss://api.x.ai/v1/realtime?model=$actualModel"
             GOOGLE_GEMINI -> {
-                val version = if (isGemini4LiveModel(actualModel)) "v1beta" else "v1alpha"
+                val version = if (usesGeminiBetaLiveApi(actualModel)) "v1beta" else "v1alpha"
                 "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.$version.GenerativeService.BidiGenerateContent?key=${googleApiKey ?: ""}"
             }
         }
@@ -163,14 +164,21 @@ enum class RealtimeApiProvider(
         fun isGemini4LiveModel(model: String?): Boolean =
             model?.trim()?.removePrefix("models/") == GEMINI_4_LIVE_MODEL.removePrefix("models/")
 
+        fun isGeminiLive1Model(model: String?): Boolean =
+            model?.trim()?.removePrefix("models/") == GEMINI_LIVE_1_MODEL.removePrefix("models/")
+
+        // Duplex 1 uses Live Interactions, not the BidiGenerateContent protocol.
+        fun usesGeminiBetaLiveApi(model: String?): Boolean =
+            isGemini4LiveModel(model) || isGeminiLive1Model(model)
+
         fun supportsGoogleImageToolResponse(model: String?): Boolean =
-            isGemini31Model(model) || isGemini38LiveModel(model) || isGemini4LiveModel(model)
+            isGemini31Model(model) || isGemini38LiveModel(model) || usesGeminiBetaLiveApi(model)
 
         fun supportsGoogleSessionResumption(model: String?): Boolean =
-            isGemini31Model(model) || isGemini4LiveModel(model)
+            isGemini31Model(model) || usesGeminiBetaLiveApi(model)
 
         fun supportsGoogleContextUpdate(model: String?): Boolean =
-            isGemini4LiveModel(model)
+            usesGeminiBetaLiveApi(model)
 
         /**
          * Returns true for OpenAI Realtime models that support configurable reasoning effort

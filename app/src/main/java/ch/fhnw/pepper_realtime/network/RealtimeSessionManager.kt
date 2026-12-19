@@ -83,7 +83,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
     private var pendingSetup: PendingSetup? = null
     private var updateAfterSetup = false
     private var resumeSetupHandle: String? = null
-    @Volatile private var gemini4ThinkingLevel: String? = null
+    @Volatile private var betaLiveThinkingLevel: String? = null
     private var cameraContext: GeminiCameraContext? = null
     private var cameraStreaming = false
     private var configuredCameraStreaming = false
@@ -634,7 +634,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
             }
             val error = parsedResult?.takeUnless { it.isNull("error") }?.optString("error").orEmpty()
             val success = error.isBlank() && (parsedResult?.optBoolean("success", true) ?: true)
-            val level = gemini4ThinkingLevel
+            val level = betaLiveThinkingLevel
             val effectiveScheduling = when {
                 level != null -> scheduling.takeIf { level == "MINIMAL" }
                 RealtimeApiProvider.isGemini31Model(settingsRepository?.model) -> null
@@ -680,10 +680,10 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
         // Model
         setup.put("model", settings.model)
-        val isGemini4 = RealtimeApiProvider.isGemini4LiveModel(settings.model)
-        val level = if (isGemini4) settings.googleThinkingLevel.uppercase()
+        val usesBetaLiveApi = RealtimeApiProvider.usesGeminiBetaLiveApi(settings.model)
+        val level = if (usesBetaLiveApi) settings.googleThinkingLevel.uppercase()
             .takeIf { it in setOf("LOW", "MEDIUM", "HIGH") } ?: "MINIMAL" else null
-        gemini4ThinkingLevel = level
+        betaLiveThinkingLevel = level
 
         // Generation config with audio output and voice
         val generationConfig = JSONObject().apply {
@@ -700,7 +700,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
 
         // Input hints do not restrict the spoken response language.
         val inputTranscription = JSONObject()
-        if (isGemini4 || RealtimeApiProvider.isGemini38LiveModel(settings.model)) {
+        if (usesBetaLiveApi || RealtimeApiProvider.isGemini38LiveModel(settings.model)) {
             ConversationLanguage.fromCode(settings.preferredConversationLanguage).transcriptionHint?.let { hint ->
                 inputTranscription.put("languageCodes", JSONArray().put(hint))
             }
@@ -733,7 +733,8 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         if (level != null) {
             generationConfig.put("thinkingConfig", JSONObject().apply {
                 put("thinkingLevel", level)
-                if (level != "MINIMAL" && settings.googleShowThinking) put("includeThoughts", true)
+                if (level != "MINIMAL" && RealtimeApiProvider.isGemini4LiveModel(settings.model) &&
+                    settings.googleShowThinking) put("includeThoughts", true)
             })
         } else if (isGemini31) {
             generationConfig.put("thinkingConfig", JSONObject().apply {
@@ -746,10 +747,10 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         }
         
         // Proactive audio - not supported in Gemini 3.1
-        if (isGemini4 && settings.googleProactiveVideo) {
-            // Gemini 4 already enables proactive audio and includes all video frames by default.
+        if (usesBetaLiveApi && settings.googleProactiveVideo) {
+            // Both models enable proactive audio and include all video frames by default.
             setup.put("proactivity", JSONObject().put("proactiveVideo", true))
-        } else if (!isGemini31 && !isGemini4 && settings.googleProactiveAudio) {
+        } else if (!isGemini31 && !usesBetaLiveApi && settings.googleProactiveAudio) {
             setup.put("proactivity", JSONObject().apply {
                 put("proactiveAudio", true)
             })
@@ -779,7 +780,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         // Tools (using Google's format: google_search and/or functionDeclarations)
         val enabledTools = settings.enabledTools
         val googleTools = buildGoogleToolsDefinition(enabledTools, level)
-        cameraContext = if (isGemini4) GeminiCameraContext.create(systemPrompt, googleTools,
+        cameraContext = if (usesBetaLiveApi) GeminiCameraContext.create(systemPrompt, googleTools,
             ch.fhnw.pepper_realtime.BuildConfig.FLAVOR == "pepper") else null
         configuredCameraStreaming = cameraStreaming
         val activeTools = cameraContext?.tools(cameraStreaming) ?: googleTools
@@ -802,7 +803,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
      * Build tools definition in Google's format.
      * Includes functionDeclarations for custom tools and optional google_search for grounding.
      */
-    private fun buildGoogleToolsDefinition(enabledTools: Set<String>, gemini4Level: String?): JSONArray {
+    private fun buildGoogleToolsDefinition(enabledTools: Set<String>, betaLevel: String?): JSONArray {
         val toolsArray = JSONArray()
         val functionDeclarations = JSONArray()
 
@@ -841,10 +842,10 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
                     // NON_BLOCKING is required for scheduling to work
                     val legacyVision = toolName == "analyze_vision" &&
                         !RealtimeApiProvider.supportsGoogleImageToolResponse(settingsRepository?.model)
-                    if (legacyVision || tool.skipResponseIfAnnounced || (gemini4Level != null && gemini4Level != "MINIMAL")) {
+                    if (legacyVision || tool.skipResponseIfAnnounced || (betaLevel != null && betaLevel != "MINIMAL")) {
                         put("behavior", "NON_BLOCKING")
                         Log.i(TAG, "Tool '$toolName' marked as NON_BLOCKING (skipResponseIfAnnounced=${tool.skipResponseIfAnnounced})")
-                    } else if (gemini4Level != null || RealtimeApiProvider.isGemini38LiveModel(settingsRepository?.model)) {
+                    } else if (betaLevel != null || RealtimeApiProvider.isGemini38LiveModel(settingsRepository?.model)) {
                         // Preserve synchronous sequencing when the model supports it.
                         put("behavior", "BLOCKING")
                     }
@@ -975,7 +976,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
      * Update session configuration with current settings
      * This should be called when settings change during an active session.
      *
-     * Gemini 4 Live supports mid-session prompt/tool updates via contextUpdate;
+     * Gemini Live 1 and Gemini 4 Live support mid-session prompt/tool updates via contextUpdate;
      * older Google Live API models require reconnecting.
      */
     fun updateSession(): Unit = synchronized(connectionLock) {
@@ -1032,7 +1033,7 @@ class RealtimeSessionManager internal constructor(private val socketFactory: Web
         try {
             val systemPrompt = ConversationLanguage.composePrompt(
                 settings.systemPrompt, settings.preferredConversationLanguage, settings.localContext.orEmpty())
-            val googleTools = buildGoogleToolsDefinition(settings.enabledTools, gemini4ThinkingLevel)
+            val googleTools = buildGoogleToolsDefinition(settings.enabledTools, betaLiveThinkingLevel)
             val updatedContext = GeminiCameraContext.create(
                 systemPrompt, googleTools, ch.fhnw.pepper_realtime.BuildConfig.FLAVOR == "pepper")
             val payload = updatedContext.update(cameraStreaming)

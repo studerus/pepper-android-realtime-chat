@@ -3,7 +3,7 @@ package ch.fhnw.pepper_realtime.network
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The two Gemini 4 preambles for the same session. Never mutate the user's tool selection. */
+/** Camera-on and camera-off instructions and tools for the same Gemini session. */
 internal class GeminiCameraContext private constructor(
     private val prompt: String,
     private val normalTools: JSONArray,

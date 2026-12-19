@@ -176,13 +176,52 @@ class GeminiLiveSessionTest {
     }
 
     @Test
-    fun `Gemini 4 is the Google default and only the new model switches API versions`() {
+    fun `Gemini 4 and Live 1 use beta Bidi while earlier models retain alpha`() {
         val provider = RealtimeApiProvider.GOOGLE_GEMINI
         val default = provider.getWebSocketUrl(null, null, "test")
         assertTrue(default.contains(".v1beta."))
         assertEquals(default, provider.getWebSocketUrl(null, GEMINI_4_LIVE_MODEL, "test"))
+        assertEquals(default, provider.getWebSocketUrl(null, GEMINI_LIVE_1_MODEL, "test"))
+        assertTrue(RealtimeApiProvider.usesGeminiBetaLiveApi("gemini-live-1"))
+        assertFalse(RealtimeApiProvider.usesGeminiBetaLiveApi("models/gemini-live-duplex-1"))
         assertTrue(provider.getWebSocketUrl(null, GEMINI_38_LIVE_MODEL, "test").contains(".v1alpha."))
         assertFalse(RealtimeApiProvider.isGemini4LiveModel("models/gemini-4-live-translate"))
+    }
+
+    @Test
+    fun `Live 1 combines proactive video with silent user turns and negotiated tool behavior`() {
+        whenever(settings.model).thenReturn(GEMINI_LIVE_1_MODEL)
+        whenever(settings.googleShowThinking).thenReturn(true)
+        whenever(settings.googleProactiveVideo).thenReturn(true)
+        whenever(settings.enabledTools).thenReturn(setOf("get_current_datetime", "analyze_vision"))
+        setField("toolRegistry", ToolRegistry())
+        setField("toolContext", mock<ToolContext>())
+        setField("resumeSetupHandle", "checkpoint")
+        for (level in listOf("minimal", "low", "medium", "high")) {
+            whenever(settings.googleThinkingLevel).thenReturn(level)
+            val setup = setupPayload()
+            assertEquals("models/gemini-live-1", setup.getString("model"))
+            assertEquals("checkpoint", setup.getJSONObject("sessionResumption").getString("handle"))
+            assertTrue(setup.getJSONObject("proactivity").getBoolean("proactiveVideo"))
+            assertFalse(setup.has("historyConfig"))
+            val thinking = setup.getJSONObject("generationConfig").getJSONObject("thinkingConfig")
+            assertEquals(setOf("thinkingLevel"), thinking.keySet())
+            assertEquals(level.uppercase(), thinking.getString("thinkingLevel"))
+            val declaration = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").getJSONObject(0)
+            assertEquals(if (level == "minimal") "BLOCKING" else "NON_BLOCKING", declaration.getString("behavior"))
+            assertTrue(session.sendGoogleToolResult("call", "play_animation", "{}", "SILENT"))
+            val response = messages.last().getJSONObject("toolResponse").getJSONArray("functionResponses").getJSONObject(0)
+            assertEquals(level == "minimal", response.has("scheduling"))
+        }
+        assertTrue(session.sendGoogleTextMessage("card revealed", false))
+        val content = messages.last().getJSONObject("clientContent")
+        assertFalse(content.getBoolean("turnComplete"))
+        assertEquals("user", content.getJSONArray("turns").getJSONObject(0).getString("role"))
+        session.setCameraStreaming(true)
+        assertTrue(session.useStreamForVision())
+        assertFalse(messages.last().getJSONObject("contextUpdate").getJSONObject("tools").toString().contains("analyze_vision"))
+        session.setCameraStreaming(false)
+        assertTrue(messages.last().getJSONObject("contextUpdate").getJSONObject("tools").toString().contains("analyze_vision"))
     }
 
     @Test
@@ -290,7 +329,7 @@ class GeminiLiveSessionTest {
         val imageData = "aW1hZ2U="
         val parts = JSONArray().put(JSONObject().put("inlineData", JSONObject()
             .put("mimeType", "image/jpeg").put("data", imageData)))
-        for (model in listOf("models/gemini-3.1-flash-live-preview", GEMINI_38_LIVE_MODEL, GEMINI_4_LIVE_MODEL)) {
+        for (model in listOf("models/gemini-3.1-flash-live-preview", GEMINI_38_LIVE_MODEL, GEMINI_4_LIVE_MODEL, GEMINI_LIVE_1_MODEL)) {
             whenever(settings.model).thenReturn(model)
             messages.clear()
             assertTrue(RealtimeApiProvider.supportsGoogleImageToolResponse(model))

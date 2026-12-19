@@ -144,6 +144,17 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `Live 1 restarts when adding the first tool with background reasoning`() {
+        whenever(repository.apiProviderEnum).thenReturn(RealtimeApiProvider.GOOGLE_GEMINI)
+        whenever(repository.model).thenReturn("models/gemini-live-1")
+        whenever(repository.googleThinkingLevel).thenReturn("medium")
+        whenever(repository.enabledTools).thenReturn(emptySet())
+        viewModel.setEnabledTools(setOf("analyze_vision"))
+        assertTrue(viewModel.restartSessionEvent.value)
+        assertFalse(viewModel.updateSessionEvent.value)
+    }
+
+    @Test
     fun `setModel updates repository`() {
         viewModel.setModel("gpt-realtime")
         

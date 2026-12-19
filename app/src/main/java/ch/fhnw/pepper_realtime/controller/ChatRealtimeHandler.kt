@@ -515,7 +515,7 @@ class ChatRealtimeHandler(
                 }
 
                 // Send result back to Google
-                if (skipResponse && !RealtimeApiProvider.isGemini4LiveModel(settingsRepository.model)) {
+                if (skipResponse && !RealtimeApiProvider.usesGeminiBetaLiveApi(settingsRepository.model)) {
                     Log.d(TAG, "Google: Skipping tool response for '$toolName' (skipResponseIfAnnounced)")
                 } else {
                     val legacyVision = toolName == "analyze_vision" &&

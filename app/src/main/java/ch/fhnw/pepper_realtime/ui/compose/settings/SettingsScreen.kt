@@ -17,6 +17,7 @@ import ch.fhnw.pepper_realtime.manager.SettingsRepository
 import ch.fhnw.pepper_realtime.network.RealtimeApiProvider
 import ch.fhnw.pepper_realtime.network.GEMINI_38_LIVE_MODEL
 import ch.fhnw.pepper_realtime.network.GEMINI_4_LIVE_MODEL
+import ch.fhnw.pepper_realtime.network.GEMINI_LIVE_1_MODEL
 import ch.fhnw.pepper_realtime.network.XAI_FAST_MODEL
 import ch.fhnw.pepper_realtime.network.XAI_VOICE_3_MODEL
 import ch.fhnw.pepper_realtime.network.XAI_THINK_FAST_1_MODEL
@@ -46,6 +47,7 @@ private val XAI_MODELS = listOf(
 // Google Live API requires models/ prefix for BidiGenerateContent
 private val GOOGLE_MODELS = listOf(
     GEMINI_4_LIVE_MODEL,
+    GEMINI_LIVE_1_MODEL,
     GEMINI_38_LIVE_MODEL,
     "models/gemini-3.1-flash-live-preview",
     "models/gemini-2.5-flash-native-audio-preview-12-2025",
@@ -154,7 +156,7 @@ fun SettingsScreen(
     val isGoogleProvider = settings.apiProvider == RealtimeApiProvider.GOOGLE_GEMINI.name
     val isGemini31 = RealtimeApiProvider.isGemini31Model(settings.model)
     val isGemini38Live = RealtimeApiProvider.isGemini38LiveModel(settings.model)
-    val isGemini4Live = RealtimeApiProvider.isGemini4LiveModel(settings.model)
+    val usesBetaLiveApi = RealtimeApiProvider.usesGeminiBetaLiveApi(settings.model)
     
     val models = when {
         isGoogleProvider -> GOOGLE_MODELS
@@ -301,7 +303,7 @@ fun SettingsScreen(
 
             // Thinking depth directly below Model selection (provider- & model-aware)
             if (isGoogleProvider) {
-                if (isGemini31 || isGemini4Live) {
+                if (isGemini31 || usesBetaLiveApi) {
                     SettingsDropdown(
                         label = "Thinking Level",
                         options = GOOGLE_THINKING_LEVELS,
@@ -441,7 +443,7 @@ fun SettingsScreen(
                     )
 
                     // Proactive Audio - not supported in Gemini 3.1
-                    if (isGemini4Live) {
+                    if (usesBetaLiveApi) {
                         SettingsSwitch(
                             label = "Proactive Video",
                             description = "Let Gemini speak about visual changes while the camera is streaming",
@@ -458,7 +460,7 @@ fun SettingsScreen(
                     }
                     
                     // Show Thinking - only Gemini 2.5 Live streams text thought summaries
-                    if (!isGemini31 && !isGemini38Live && !isGemini4Live) SettingsSwitch(
+                    if (!isGemini31 && !isGemini38Live && !usesBetaLiveApi) SettingsSwitch(
                         label = "Show Thinking",
                         description = "Display AI thinking traces in chat (requires Thinking Budget > 0)",
                         checked = settings.googleShowThinking,
